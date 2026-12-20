@@ -61,7 +61,12 @@ export const rpc = {
         manual: { input: session.extend({ enabled: z.boolean() }), output: z.object({}) },
     },
     events: {
-        panel: { schema: z.object({ sessionID: z.string() }) },
+        panel: {
+            schema: z.object({
+                sessionID: z.string(),
+                page: z.enum(["panel", "context", "stats"]).optional(),
+            }),
+        },
         notify: { schema: notification },
     },
 } as const

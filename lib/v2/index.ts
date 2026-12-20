@@ -90,7 +90,8 @@ export async function setup(ctx: Plugin.Context) {
     }
 
     let notify: ((payload: NotifyPayload) => Promise<void>) | null = null
-    let emitPanel: ((sessionID: string) => Promise<void>) | null = null
+    let emitPanel:
+        ((sessionID: string, page?: "panel" | "context" | "stats") => Promise<void>) | null = null
 
     const client = {
         session: {
@@ -348,9 +349,19 @@ export async function setup(ctx: Plugin.Context) {
                             ? "Open the DCP panel or run DCP commands"
                             : "Trigger DCP manual compression",
                     execute: async (invocation) => {
-                        if (name === "dcp" && !invocation.prompt.text.trim()) {
-                            await emitPanel?.(invocation.sessionID)
-                            return
+                        if (name === "dcp") {
+                            const subcommand = invocation.prompt.text
+                                .trim()
+                                .split(/\s+/)[0]
+                                ?.toLowerCase()
+                            if (!subcommand || subcommand === "context" || subcommand === "stats") {
+                                const page =
+                                    subcommand === "context" || subcommand === "stats"
+                                        ? subcommand
+                                        : "panel"
+                                await emitPanel?.(invocation.sessionID, page)
+                                return
+                            }
                         }
                         const prompt = await serial(invocation.sessionID, async () => {
                             const { state } = await load(invocation.sessionID)
@@ -418,7 +429,8 @@ export async function setup(ctx: Plugin.Context) {
     })
     logger.info("DCP V2 initialized")
     notify = (payload) => registration.events.emit("notify", payload)
-    emitPanel = (sessionID) => registration.events.emit("panel", { sessionID })
+    emitPanel = (sessionID, page = "panel") =>
+        registration.events.emit("panel", { sessionID, page })
     return () => {
         sessions.clear()
         limits.clear()

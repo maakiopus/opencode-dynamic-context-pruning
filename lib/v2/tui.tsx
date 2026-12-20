@@ -95,7 +95,7 @@ export async function setup(ctx: Plugin.Context) {
         client.events.on("panel", (event) => {
             const route = ctx.ui.router.current()
             if (route.type !== "session" || route.sessionID !== event.data.sessionID) return
-            void open()
+            void open(event.data.page ?? "panel")
         }),
         client.events.on("notify", (event) => {
             const notification = event.data
