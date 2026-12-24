@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { Logger } from "../lib/logger"
-import { formatToastMessage, report } from "../lib/v2/report"
+import {
+    formatNoticeDescription,
+    formatNudgeDescription,
+    formatToastMessage,
+    report,
+} from "../lib/v2/report"
 
 test("V2 report emits a notify payload with defined fields", async () => {
     const notifications: unknown[] = []
@@ -18,6 +23,7 @@ test("V2 report emits a notify payload with defined fields", async () => {
     assert.deepEqual(notifications, [
         {
             message: "Compressed 2 messages",
+            description: "Compressed 2 messages",
             sessionID: "ses_notify",
             title: "DCP",
             variant: "info",
@@ -32,7 +38,7 @@ test("V2 report omits undefined notify fields", async () => {
         notifications.push(payload)
     })
 
-    assert.deepEqual(notifications, [{ message: "Plain report" }])
+    assert.deepEqual(notifications, [{ message: "Plain report", description: "Plain report" }])
 })
 
 test("toast formatting unwraps box tables and keeps lines within toast width", () => {
@@ -57,4 +63,48 @@ test("toast formatting unwraps box tables and keeps lines within toast width", (
     assert.match(formatted, /^█{50}$/m)
     assert.doesNotMatch(formatted, /[╭╮╰╯│─]/)
     assert.ok(lines.every((line) => line.length <= 50))
+})
+
+test("notice description joins the first meaningful lines and skips bars", () => {
+    const raw = [
+        "▣ DCP | -372K removed, +55.8K summary",
+        "",
+        "│" + "█".repeat(20) + "⣿".repeat(10) + "░".repeat(20) + "│",
+        "▣ Compression #10 ~6.9K tokens removed",
+        "→ Topic: Shared runtime fix",
+    ].join("\n")
+
+    assert.equal(
+        formatNoticeDescription(raw),
+        "DCP | -372K removed, +55.8K summary · Compression #10 ~6.9K tokens removed",
+    )
+})
+
+test("notice description truncates long lines on a word boundary", () => {
+    const description = formatNoticeDescription("word ".repeat(40).trim())
+
+    assert.ok(description.length <= 110)
+    assert.ok(description.endsWith("…"))
+    assert.ok(!description.endsWith(" …"))
+})
+
+test("nudge descriptions name the reminder kind", () => {
+    assert.equal(
+        formatNudgeDescription(
+            "<dcp-system-reminder>\nCRITICAL WARNING: MAX CONTEXT LIMIT REACHED\n</dcp-system-reminder>",
+        ),
+        "DCP: context limit reached — compress now",
+    )
+    assert.equal(
+        formatNudgeDescription(
+            "<dcp-system-reminder>\nEvaluate the conversation for compressible ranges.\n</dcp-system-reminder>",
+        ),
+        "DCP: compressible ranges available",
+    )
+    assert.equal(
+        formatNudgeDescription(
+            "<dcp-system-reminder>\nYou've been iterating for a while after the last user message.\n</dcp-system-reminder>",
+        ),
+        "DCP: long iteration — compress closed work",
+    )
 })

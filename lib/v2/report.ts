@@ -43,9 +43,55 @@ export function formatToastMessage(text: string, width = TOAST_LINE_WIDTH): stri
     return lines.join("\n")
 }
 
-// Extension point for model-invisible V2 reports. Never use synthetic() here:
-// its text would enter the model's context, unlike V1 ignored messages. V2
-// clients receive these through the DCP RPC `notify` event instead.
+const NOTICE_DESCRIPTION_MAX_LENGTH = 110
+const BAR_ONLY = /^[█░▓▒▄▀⣿ ]+$/
+
+function cleanNoticeLine(raw: string): string {
+    let line = raw.trim()
+    if (line.startsWith("│") && line.endsWith("│")) line = line.slice(1, -1).trim()
+    return line.replace(/^▣\s*/, "").trim()
+}
+
+// One-line transcript summary for a multi-line notification: the first two
+// meaningful lines joined with " · ", skipping borders, separators and bars.
+export function formatNoticeDescription(
+    text: string,
+    maxLength = NOTICE_DESCRIPTION_MAX_LENGTH,
+): string {
+    const lines: string[] = []
+    for (const raw of text.split("\n")) {
+        if (lines.length >= 2) break
+        const line = cleanNoticeLine(raw)
+        if (!line) continue
+        if (BOX_BORDER_ONLY.test(line) || BOX_SEPARATOR_ONLY.test(line) || BAR_ONLY.test(line))
+            continue
+        lines.push(line.replace(/\s+/g, " "))
+    }
+    const joined = lines.join(" · ") || "DCP update"
+    if (joined.length <= maxLength) return joined
+    const cut = joined.lastIndexOf(" ", maxLength - 1)
+    return `${joined.slice(0, cut > 0 ? cut : maxLength - 1).trimEnd()}…`
+}
+
+// Short footer label for the active system-prompt nudge. The full reminder
+// text stays model-facing in the system prompt; humans only need the kind.
+export function formatNudgeDescription(text: string): string {
+    if (text.includes("MAX CONTEXT LIMIT REACHED"))
+        return "DCP: context limit reached — compress now"
+    if (text.includes("Evaluate the conversation for compressible ranges"))
+        return "DCP: compressible ranges available"
+    if (text.includes("iterating for a while")) return "DCP: long iteration — compress closed work"
+    const firstLine = text
+        .replace(/<\/?dcp-system-reminder>/g, "")
+        .split("\n")
+        .map((line) => line.trim())
+        .find((line) => line.length > 0)
+    return `DCP: ${firstLine ?? "compress recommended"}`
+}
+
+// Extension point for V2 reports. The TUI client turns these into synthetic
+// transcript notices (description shown as one line), so keep the payload's
+// description short: synthetic text is also delivered to the model.
 export async function report(
     logger: Logger,
     text: string,
@@ -55,7 +101,10 @@ export async function report(
 ) {
     logger.debug("V2 report", { sessionID, text })
     if (!notify) return
-    const payload: NotifyPayload = { message: formatToastMessage(text) }
+    const payload: NotifyPayload = {
+        message: formatToastMessage(text),
+        description: formatNoticeDescription(text),
+    }
     if (sessionID !== undefined) payload.sessionID = sessionID
     if (options?.title !== undefined) payload.title = options.title
     if (options?.variant !== undefined) payload.variant = options.variant

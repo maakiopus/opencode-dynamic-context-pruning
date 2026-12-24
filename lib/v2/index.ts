@@ -33,7 +33,7 @@ import { history, project } from "./messages"
 import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
 import { rpc, type NotifyPayload } from "./rpc"
-import { report } from "./report"
+import { formatNudgeDescription, report } from "./report"
 
 export { report }
 
@@ -92,6 +92,8 @@ export async function setup(ctx: Plugin.Context) {
     let notify: ((payload: NotifyPayload) => Promise<void>) | null = null
     let emitPanel:
         ((sessionID: string, page?: "panel" | "context" | "stats") => Promise<void>) | null = null
+    let emitNudge: ((sessionID: string, description: string | null) => Promise<void>) | null = null
+    const lastNudge = new Map<string, string | null>()
 
     const client = {
         session: {
@@ -251,6 +253,22 @@ export async function setup(ctx: Plugin.Context) {
                     kind === "context",
                 )
                 injectMessageIds(state, config, view.messages, priorities)
+                // Surface the active reminder as a one-line TUI footer item.
+                // The nudge itself is consumed by the system prompt handler
+                // below, so emit before that runs; dedupe on the short label.
+                const nudge = state.systemPromptNudge
+                const nudgeDescription =
+                    nudge && nudge.sessionId === event.sessionID
+                        ? formatNudgeDescription(nudge.text)
+                        : null
+                if (lastNudge.get(event.sessionID) !== nudgeDescription) {
+                    lastNudge.set(event.sessionID, nudgeDescription)
+                    try {
+                        await emitNudge?.(event.sessionID, nudgeDescription)
+                    } catch (error) {
+                        logger.debug("Failed to emit DCP nudge event", { error: String(error) })
+                    }
+                }
                 applyPendingManualTrigger(state, view.messages, logger)
                 event.messages = view.restore()
                 const system = { system: event.system.map((part) => part.text) }
@@ -431,8 +449,11 @@ export async function setup(ctx: Plugin.Context) {
     notify = (payload) => registration.events.emit("notify", payload)
     emitPanel = (sessionID, page = "panel") =>
         registration.events.emit("panel", { sessionID, page })
+    emitNudge = (sessionID, description) =>
+        registration.events.emit("nudge", { sessionID, description })
     return () => {
         sessions.clear()
         limits.clear()
+        lastNudge.clear()
     }
 }

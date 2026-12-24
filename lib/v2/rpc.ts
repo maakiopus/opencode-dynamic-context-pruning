@@ -32,6 +32,7 @@ const notification = z.object({
     sessionID: z.string().optional(),
     title: z.string().optional(),
     message: z.string(),
+    description: z.string().optional(),
     variant: z.enum(["info", "success", "warning", "error"]).optional(),
     duration: z.number().optional(),
 })
@@ -40,6 +41,7 @@ export interface NotifyPayload {
     sessionID?: string
     title?: string
     message: string
+    description?: string
     variant?: "info" | "success" | "warning" | "error"
     duration?: number
 }
@@ -68,5 +70,11 @@ export const rpc = {
             }),
         },
         notify: { schema: notification },
+        nudge: {
+            schema: z.object({
+                sessionID: z.string(),
+                description: z.string().nullable(),
+            }),
+        },
     },
 } as const
