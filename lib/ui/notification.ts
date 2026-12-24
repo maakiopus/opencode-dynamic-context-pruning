@@ -245,17 +245,18 @@ export async function sendCompressNotification(
     const totalGross = state.stats.totalPruneTokens + state.stats.pruneTokenCounter
     const notificationHeader = `▣ DCP | ${formatCompressionMetrics(totalGross, totalActiveSummaryTkns)}`
 
+    const activePrunedMessages = new Map<string, number>()
+    for (const [messageId, entry] of state.prune.messages.byMessageId) {
+        if (entry.activeBlockIds.length > 0) {
+            activePrunedMessages.set(messageId, entry.tokenCount)
+        }
+    }
+
     if (config.pruneNotification === "minimal") {
         message = `${notificationHeader} — ${compressionLabel}`
     } else {
         message = notificationHeader
 
-        const activePrunedMessages = new Map<string, number>()
-        for (const [messageId, entry] of state.prune.messages.byMessageId) {
-            if (entry.activeBlockIds.length > 0) {
-                activePrunedMessages.set(messageId, entry.tokenCount)
-            }
-        }
         const progressBar = formatProgressBar(
             sessionMessageIds,
             activePrunedMessages,
@@ -302,6 +303,23 @@ export async function sendCompressNotification(
     }
 
     await sendIgnoredMessage(client, sessionId, message, params, logger)
+
+    // Chat delivery hides the text-graphic bar; add a compact toast so the user
+    // still sees which segment was compressed and how much was saved at a glance.
+    const compactBar = formatProgressBar(
+        sessionMessageIds,
+        activePrunedMessages,
+        newlyCompressedMessageIds,
+        18,
+    )
+    await client.tui.showToast({
+        body: {
+            title: `DCP: ${compressionLabel}`,
+            message: `${compactBar}\n${formatCompressionMetrics(compressedTokens, summaryTokens)}`,
+            variant: "info",
+            duration: 5000,
+        },
+    })
     return true
 }
 

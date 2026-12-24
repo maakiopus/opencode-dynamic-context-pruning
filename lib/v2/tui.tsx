@@ -1,7 +1,14 @@
 /** @jsxImportSource @opentui/solid */
 import type { Plugin } from "@opencode/plugin/tui"
 import { Show, createSignal } from "solid-js"
-import { ContextDialog, StatsDialog, StatusDialog } from "../tui/dialogs"
+import { formatTokenCount } from "../ui/utils"
+import {
+    ContextDialog,
+    DcpSettingsDialog,
+    type DcpSetting,
+    StatsDialog,
+    StatusDialog,
+} from "../tui/dialogs"
 import type { ViewApi } from "../tui/types"
 import { rpc } from "./rpc"
 import { panelTheme } from "./theme"
@@ -61,81 +68,133 @@ export async function setup(ctx: Plugin.Context) {
                 return
             }
 
-            const choice = await ctx.ui.dialog.select({
-                title: "DCP",
-                options: [
-                    {
-                        title: `Manual mode: ${data.manualMode ? "On" : "Off"}`,
-                        value: "manual",
-                        description: "Require /dcp-compress to trigger compression",
-                        category: "Session",
+            const settings: DcpSetting[] = [
+                {
+                    id: "manual",
+                    title: "Manual mode",
+                    category: "Session",
+                    kind: "toggle",
+                    value: data.manualMode,
+                    onChange: (enabled) => {
+                        void client
+                            .manual({ sessionID, enabled }, options())
+                            .then(back)
+                            .catch(error)
                     },
-                    {
-                        title: `Show compression summaries: ${data.settings.showCompression ? "On" : "Off"}`,
-                        value: "showCompression",
-                        description: "Show compression details in DCP notices",
-                        category: "Session",
+                },
+                {
+                    id: "showCompression",
+                    title: "Show compression summaries",
+                    category: "Session",
+                    kind: "toggle",
+                    value: data.settings.showCompression,
+                    onChange: (enabled) => {
+                        void client
+                            .configure({ sessionID, showCompression: enabled }, options())
+                            .then(back)
+                            .catch(error)
                     },
-                    {
-                        title: `Protect user messages: ${data.settings.protectUserMessages ? "On" : "Off"}`,
-                        value: "protectUserMessages",
-                        description: "Never compress user prompts",
-                        category: "Session",
+                },
+                {
+                    id: "protectUserMessages",
+                    title: "Protect user messages",
+                    category: "Session",
+                    kind: "toggle",
+                    value: data.settings.protectUserMessages,
+                    onChange: (enabled) => {
+                        void client
+                            .configure({ sessionID, protectUserMessages: enabled }, options())
+                            .then(back)
+                            .catch(error)
                     },
-                    {
-                        title: `Turn protection: ${data.settings.turnProtection ? "On" : "Off"}`,
-                        value: "turnProtection",
-                        description: "Keep recent turns from being compressed",
-                        category: "Session",
+                },
+                {
+                    id: "turnProtection",
+                    title: "Turn protection",
+                    category: "Session",
+                    kind: "toggle",
+                    value: data.settings.turnProtection,
+                    onChange: (enabled) => {
+                        void client
+                            .configure({ sessionID, turnProtection: enabled }, options())
+                            .then(back)
+                            .catch(error)
                     },
-                    {
-                        title: "Context",
-                        value: "context",
-                        description: `Token usage · ${Math.max(0, data.context.total).toLocaleString()} tokens`,
-                        category: "Views",
+                },
+                {
+                    id: "footerIndicator",
+                    title: "Footer indicator",
+                    category: "Session",
+                    kind: "toggle",
+                    value: data.settings.footerIndicator,
+                    onChange: (enabled) => {
+                        void client
+                            .configure({ sessionID, footerIndicator: enabled }, options())
+                            .then(back)
+                            .catch(error)
                     },
-                    {
-                        title: "Stats",
-                        value: "stats",
-                        description: `${data.stats.sessionTokens.toLocaleString()} tokens saved this session`,
-                        category: "Views",
-                    },
-                    {
-                        title: `Mode: ${data.settings.compressMode}`,
-                        value: "mode",
-                        description: `${String(data.settings.minContextLimit)} min · ${String(data.settings.maxContextLimit)} max · nudge every ${data.settings.nudgeFrequency} msgs`,
-                        category: "Info",
-                        disabled: true,
-                    },
-                    {
-                        title: `Compression command: ${data.canCompress ? "enabled" : "disabled"}`,
-                        value: "command",
-                        description: data.blockedReason ?? "Use /dcp-compress [focus]",
-                        category: "Info",
-                        disabled: true,
-                    },
-                ],
-            })
+                },
+                {
+                    id: "context",
+                    title: "Context",
+                    category: "Views",
+                    kind: "action",
+                    value: "Open",
+                    onSelect: () => void open("context"),
+                },
+                {
+                    id: "stats",
+                    title: "Stats",
+                    category: "Views",
+                    kind: "action",
+                    value: "Open",
+                    onSelect: () => void open("stats"),
+                },
+                {
+                    id: "mode",
+                    title: "Mode",
+                    category: "Info",
+                    kind: "info",
+                    value: data.settings.compressMode,
+                },
+                {
+                    id: "limits",
+                    title: "Context limits",
+                    category: "Info",
+                    kind: "info",
+                    value: `${String(data.settings.minContextLimit)}/${String(data.settings.maxContextLimit)}`,
+                },
+                {
+                    id: "nudge",
+                    title: "Nudge frequency",
+                    category: "Info",
+                    kind: "info",
+                    value: `${data.settings.nudgeFrequency} msgs`,
+                },
+                {
+                    id: "savedSession",
+                    title: "Saved this session",
+                    category: "Info",
+                    kind: "info",
+                    value: formatTokenCount(data.stats.sessionTokens, true),
+                },
+                {
+                    id: "savedAllTime",
+                    title: "Saved all-time",
+                    category: "Info",
+                    kind: "info",
+                    value: formatTokenCount(data.stats.allTime.totalTokens, true),
+                },
+                {
+                    id: "command",
+                    title: "Compression command",
+                    category: "Info",
+                    kind: "info",
+                    value: data.canCompress ? "enabled" : "disabled",
+                },
+            ]
 
-            if (!choice) return
-            if (choice === "context") return void open("context")
-            if (choice === "stats") return void open("stats")
-            if (choice === "manual") {
-                await client.manual({ sessionID, enabled: !data.manualMode }, options())
-                return void open()
-            }
-            if (choice === "showCompression") {
-                await client.configure({ sessionID, showCompression: !data.settings.showCompression }, options())
-                return void open()
-            }
-            if (choice === "protectUserMessages") {
-                await client.configure({ sessionID, protectUserMessages: !data.settings.protectUserMessages }, options())
-                return void open()
-            }
-            if (choice === "turnProtection") {
-                await client.configure({ sessionID, turnProtection: !data.settings.turnProtection }, options())
-                return void open()
-            }
+            show(() => <DcpSettingsDialog api={api} settings={settings} />)
         } catch (cause) {
             error(cause)
         }

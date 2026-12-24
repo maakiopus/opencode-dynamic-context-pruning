@@ -1,5 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
+import { createSignal, For } from "solid-js"
+import { useKeyboard } from "@opentui/solid"
 import type { analyzeContextTokens } from "../commands/context"
 import { formatTokenCount } from "../ui/utils"
 import { formatDuration, formatRatio } from "./format"
@@ -299,5 +301,157 @@ function ManualModeToggle(props: {
             enabled={props.enabled}
             onToggle={props.onToggle}
         />
+    )
+}
+
+export type DcpSetting =
+    | {
+          id: string
+          title: string
+          category: string
+          kind: "toggle"
+          value: boolean
+          onChange: (value: boolean) => void
+      }
+    | {
+          id: string
+          title: string
+          category: string
+          kind: "action"
+          value?: string
+          onSelect: () => void
+      }
+    | {
+          id: string
+          title: string
+          category: string
+          kind: "info"
+          value: string
+      }
+
+export function DcpSettingsDialog(props: { api: ViewApi; settings: DcpSetting[] }) {
+    const theme = props.api.theme.current
+    const [selected, setSelected] = createSignal(0)
+    const rows = () => props.settings
+    const labelWidth = 28
+    const valueWidth = 10
+
+    function active() {
+        return rows()[Math.max(0, Math.min(selected(), rows().length - 1))]
+    }
+
+    function move(dir: -1 | 1) {
+        const total = rows().length
+        if (total === 0) return
+        setSelected((i) => (i + dir + total) % total)
+    }
+
+    function toggle(dir?: -1 | 1) {
+        const row = active()
+        if (!row || row.kind === "info") return
+        if (row.kind === "action") {
+            row.onSelect()
+            return
+        }
+        if (dir === undefined) row.onChange(!row.value)
+        else row.onChange(dir === 1 ? true : false)
+    }
+
+    useKeyboard((evt) => {
+        if (evt.name === "up" || (evt.ctrl && evt.name === "p")) {
+            evt.preventDefault()
+            move(-1)
+        }
+        if (evt.name === "down" || (evt.ctrl && evt.name === "n")) {
+            evt.preventDefault()
+            move(1)
+        }
+        if (evt.name === "left") {
+            evt.preventDefault()
+            toggle(-1)
+        }
+        if (evt.name === "right") {
+            evt.preventDefault()
+            toggle(1)
+        }
+        if (evt.name === "return" || evt.name === "enter") {
+            evt.preventDefault()
+            toggle()
+        }
+    })
+
+    const categories = () => {
+        const out: Array<{ name: string; items: Array<{ row: DcpSetting; index: number }> }> = []
+        rows().forEach((row, index) => {
+            const last = out[out.length - 1]
+            if (!last || last.name !== row.category)
+                out.push({ name: row.category, items: [{ row, index }] })
+            else last.items.push({ row, index })
+        })
+        return out
+    }
+
+    return (
+        <DcpFrame api={props.api} eyebrow="DCP" title="Settings">
+            <box flexDirection="column" gap={1}>
+                <For each={categories()}>
+                    {(group) => (
+                        <box flexDirection="column">
+                            <text fg={theme.textMuted}>
+                                <b>{group.name}</b>
+                            </text>
+                            <For each={group.items}>
+                                {(item) => {
+                                    const isActive = () => selected() === item.index
+                                    const value = () => {
+                                        if (item.row.kind === "toggle")
+                                            return item.row.value ? "On" : "Off"
+                                        if (item.row.kind === "action")
+                                            return item.row.value ?? "Open"
+                                        return item.row.value
+                                    }
+                                    const valueColor = () => {
+                                        if (item.row.kind === "info") return theme.textMuted
+                                        if (item.row.kind === "toggle")
+                                            return item.row.value ? theme.success : theme.textMuted
+                                        return theme.primary
+                                    }
+                                    return (
+                                        <box
+                                            flexDirection="row"
+                                            backgroundColor={
+                                                isActive() ? theme.backgroundElement : undefined
+                                            }
+                                            paddingLeft={1}
+                                            paddingRight={1}
+                                            onMouseUp={() => {
+                                                setSelected(item.index)
+                                                toggle()
+                                            }}
+                                        >
+                                            <box width={labelWidth}>
+                                                <text
+                                                    fg={isActive() ? theme.text : theme.textMuted}
+                                                >
+                                                    {item.row.title}
+                                                </text>
+                                            </box>
+                                            <box width={valueWidth}>
+                                                <text fg={valueColor()}>
+                                                    <b>{value()}</b>
+                                                </text>
+                                            </box>
+                                        </box>
+                                    )
+                                }}
+                            </For>
+                        </box>
+                    )}
+                </For>
+                <box paddingTop={1}>
+                    <text fg={theme.textMuted}>↑↓ select · ←→/enter change · esc close</text>
+                </box>
+            </box>
+        </DcpFrame>
     )
 }

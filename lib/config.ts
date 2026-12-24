@@ -71,6 +71,7 @@ export interface PluginConfig {
     debug: boolean
     pruneNotification: "off" | "minimal" | "detailed"
     pruneNotificationType: "chat" | "toast"
+    footerIndicator: boolean
     commands: Commands
     manualMode: ManualModeConfig
     turnProtection: TurnProtection
@@ -108,6 +109,7 @@ export const VALID_CONFIG_KEYS = new Set([
     "showUpdateToasts",
     "pruneNotification",
     "pruneNotificationType",
+    "footerIndicator",
     "turnProtection",
     "turnProtection.enabled",
     "turnProtection.turns",
@@ -210,6 +212,14 @@ export function validateConfigTypes(config: Record<string, any>): ValidationErro
                 actual: JSON.stringify(config.pruneNotificationType),
             })
         }
+    }
+
+    if (config.footerIndicator !== undefined && typeof config.footerIndicator !== "boolean") {
+        errors.push({
+            key: "footerIndicator",
+            expected: "boolean",
+            actual: typeof config.footerIndicator,
+        })
     }
 
     if (config.protectedFilePatterns !== undefined) {
@@ -669,6 +679,7 @@ const defaultConfig: PluginConfig = {
     debug: false,
     pruneNotification: "detailed",
     pruneNotificationType: "chat",
+    footerIndicator: true,
     commands: {
         enabled: true,
         protectedTools: [...DEFAULT_PROTECTED_TOOLS],
@@ -946,6 +957,7 @@ function mergeLayer(config: PluginConfig, data: Record<string, any>): PluginConf
         debug: data.debug ?? config.debug,
         pruneNotification: data.pruneNotification ?? config.pruneNotification,
         pruneNotificationType: data.pruneNotificationType ?? config.pruneNotificationType,
+        footerIndicator: data.footerIndicator ?? config.footerIndicator,
         commands: mergeCommands(config.commands, data.commands as any),
         manualMode: mergeManualMode(config.manualMode, data.manualMode as any),
         turnProtection: {

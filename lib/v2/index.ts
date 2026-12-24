@@ -109,7 +109,9 @@ export async function setup(ctx: Plugin.Context) {
         const service = JSON.parse(raw) as { url?: string; password?: string }
         if (!service.url) throw new Error("OpenCode service URL missing")
         const headers = service.password
-            ? { authorization: `Basic ${Buffer.from(`opencode:${service.password}`).toString("base64")}` }
+            ? {
+                  authorization: `Basic ${Buffer.from(`opencode:${service.password}`).toString("base64")}`,
+              }
             : undefined
         const client = createOpencodeClient({ baseUrl: service.url, headers })
         await client.session.prompt({
@@ -280,10 +282,13 @@ export async function setup(ctx: Plugin.Context) {
                 // The nudge itself is consumed by the system prompt handler
                 // below, so emit before that runs; dedupe on the short label.
                 const nudge = state.systemPromptNudge
-                const nudgeDescription =
+                const rawNudgeDescription =
                     nudge && nudge.sessionId === event.sessionID
                         ? formatNudgeDescription(nudge.text)
                         : null
+                // When the footer indicator is disabled, suppress it (emit null
+                // once to clear any reminder already shown).
+                const nudgeDescription = config.footerIndicator ? rawNudgeDescription : null
                 if (lastNudge.get(event.sessionID) !== nudgeDescription) {
                     lastNudge.set(event.sessionID, nudgeDescription)
                     try {
@@ -471,6 +476,7 @@ export async function setup(ctx: Plugin.Context) {
                         showCompression: config.compress.showCompression,
                         protectUserMessages: config.compress.protectUserMessages,
                         turnProtection: config.turnProtection.enabled,
+                        footerIndicator: config.footerIndicator,
                         minContextLimit: config.compress.minContextLimit,
                         maxContextLimit: config.compress.maxContextLimit,
                         nudgeFrequency: config.compress.nudgeFrequency,
@@ -492,6 +498,11 @@ export async function setup(ctx: Plugin.Context) {
                     config.compress.protectUserMessages = patch.protectUserMessages
                 if (patch.turnProtection !== undefined)
                     config.turnProtection.enabled = patch.turnProtection
+                if (patch.footerIndicator !== undefined) {
+                    config.footerIndicator = patch.footerIndicator
+                    // Clear any reminder already shown in the prompt footer.
+                    if (!patch.footerIndicator) await emitNudge?.(sessionID, null)
+                }
                 return {}
             }),
     })
