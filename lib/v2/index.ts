@@ -1,5 +1,9 @@
 import type { Plugin } from "@opencode/plugin"
 import { tool, type ToolDefinition } from "@opencode-ai/plugin"
+import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { createOpencodeClient } from "@opencode-ai/sdk"
 import { getConfig } from "../config"
 import { Logger } from "../logger"
 import { PromptStore } from "../prompts/store"
@@ -94,6 +98,25 @@ export async function setup(ctx: Plugin.Context) {
         ((sessionID: string, page?: "panel" | "context" | "stats") => Promise<void>) | null = null
     let emitNudge: ((sessionID: string, description: string | null) => Promise<void>) | null = null
     const lastNudge = new Map<string, string | null>()
+
+    async function postIgnoredMessage(sessionID: string, text: string) {
+        const servicePath = join(
+            process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"),
+            "opencode",
+            "service.json",
+        )
+        const raw = await readFile(servicePath, "utf8")
+        const service = JSON.parse(raw) as { url?: string; password?: string }
+        if (!service.url) throw new Error("OpenCode service URL missing")
+        const headers = service.password
+            ? { authorization: `Basic ${Buffer.from(`opencode:${service.password}`).toString("base64")}` }
+            : undefined
+        const client = createOpencodeClient({ baseUrl: service.url, headers })
+        await client.session.prompt({
+            path: { id: sessionID },
+            body: { noReply: true, parts: [{ type: "text", text, ignored: true }] },
+        })
+    }
 
     const client = {
         session: {
@@ -476,6 +499,12 @@ export async function setup(ctx: Plugin.Context) {
     notify = async (payload) => {
         if (payload.sessionID) {
             try {
+                await postIgnoredMessage(payload.sessionID, payload.message)
+                return
+            } catch (error) {
+                logger.debug("Failed to post DCP chat notice", { error: String(error) })
+            }
+            try {
                 await ctx.session.synthetic({
                     sessionID: payload.sessionID,
                     text: payload.message,
@@ -486,7 +515,7 @@ export async function setup(ctx: Plugin.Context) {
                 })
                 return
             } catch (error) {
-                logger.debug("Failed to post DCP notice to transcript", { error: String(error) })
+                logger.debug("Failed to post DCP synthetic notice", { error: String(error) })
             }
         }
         await registration.events.emit("notify", payload)
