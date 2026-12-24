@@ -410,25 +410,21 @@ export async function setup(ctx: Plugin.Context) {
                             const pending = state.pendingManualTrigger
                             if (!pending) return
                             allowed(state)
-                            // Keep pendingManualTrigger: the context hook rewrites the
-                            // short visible prompt below into the full trigger before
-                            // the model sees it, so users don't get a wall of text.
+                            state.pendingManualTrigger = null
                             return pending.prompt
                         })
                         if (prompt) {
                             const rawArgs = invocation.prompt.text.trim()
-                            const label =
-                                name === "dcp-compress"
-                                    ? rawArgs
-                                        ? `/dcp-compress ${rawArgs}`
-                                        : "/dcp-compress"
-                                    : rawArgs
-                                      ? `/dcp ${rawArgs}`
-                                      : "/dcp compress"
-                            await ctx.session.prompt({
+                            const label = rawArgs
+                                ? `DCP compress triggered manually · ${rawArgs}`
+                                : "DCP compress triggered manually"
+                            await ctx.session.synthetic({
                                 sessionID: invocation.sessionID,
-                                text: label,
+                                text: prompt,
+                                description: label,
                                 delivery: invocation.delivery,
+                                resume: true,
+                                metadata: { source: "dcp", kind: "manual-compress" },
                             })
                         }
                     },
@@ -447,6 +443,15 @@ export async function setup(ctx: Plugin.Context) {
                         (!state.isSubAgent || config.experimental.allowSubAgents),
                     context: analyzeContextTokens(state, messages),
                     stats: await buildStatsReport(state, logger),
+                    settings: {
+                        compressMode: config.compress.mode,
+                        showCompression: config.compress.showCompression,
+                        protectUserMessages: config.compress.protectUserMessages,
+                        turnProtection: config.turnProtection.enabled,
+                        minContextLimit: config.compress.minContextLimit,
+                        maxContextLimit: config.compress.maxContextLimit,
+                        nudgeFrequency: config.compress.nudgeFrequency,
+                    },
                 }
             }),
         manual: ({ sessionID, enabled }) =>
@@ -456,9 +461,36 @@ export async function setup(ctx: Plugin.Context) {
                 await saveSessionState(state, logger)
                 return {}
             }),
+        configure: ({ sessionID, ...patch }) =>
+            serial(sessionID, async () => {
+                if (patch.showCompression !== undefined)
+                    config.compress.showCompression = patch.showCompression
+                if (patch.protectUserMessages !== undefined)
+                    config.compress.protectUserMessages = patch.protectUserMessages
+                if (patch.turnProtection !== undefined)
+                    config.turnProtection.enabled = patch.turnProtection
+                return {}
+            }),
     })
     logger.info("DCP V2 initialized")
-    notify = (payload) => registration.events.emit("notify", payload)
+    notify = async (payload) => {
+        if (payload.sessionID) {
+            try {
+                await ctx.session.synthetic({
+                    sessionID: payload.sessionID,
+                    text: payload.message,
+                    description: payload.description ?? payload.message,
+                    delivery: "steer",
+                    resume: false,
+                    metadata: { source: "dcp", kind: "notice" },
+                })
+                return
+            } catch (error) {
+                logger.debug("Failed to post DCP notice to transcript", { error: String(error) })
+            }
+        }
+        await registration.events.emit("notify", payload)
+    }
     emitPanel = (sessionID, page = "panel") =>
         registration.events.emit("panel", { sessionID, page })
     emitNudge = (sessionID, description) =>

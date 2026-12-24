@@ -149,17 +149,34 @@ export function StatsDialog(props: { api: ViewApi; report: StatsReport; onBack: 
     )
 }
 
+type PanelSettings = {
+    compressMode: "range" | "message"
+    showCompression: boolean
+    protectUserMessages: boolean
+    turnProtection: boolean
+    minContextLimit: number | string
+    maxContextLimit: number | string
+    nudgeFrequency: number
+}
+
 export function PanelDialog(props: {
     api: ViewApi
     manualMode: boolean
     canCompress: boolean
     blockedReason?: string
+    settings: PanelSettings
     onContext: () => void
     onStats: () => void
     onManual: (enabled: boolean) => void
+    onConfigure: (patch: {
+        showCompression?: boolean
+        protectUserMessages?: boolean
+        turnProtection?: boolean
+    }) => void
 }) {
     const theme = props.api.theme.current
     const canCompress = props.canCompress
+    const settings = props.settings
     return (
         <DcpFrame api={props.api} eyebrow="DCP">
             <Card theme={theme} title="Views">
@@ -192,6 +209,39 @@ export function PanelDialog(props: {
                     </text>
                 )}
             </Card>
+            <Card theme={theme} title="Settings">
+                <Metric theme={theme} label="Mode" value={settings.compressMode} />
+                <Metric
+                    theme={theme}
+                    label="Context limits"
+                    value={`${String(settings.minContextLimit)} / ${String(settings.maxContextLimit)}`}
+                    hint="min / max"
+                />
+                <Metric
+                    theme={theme}
+                    label="Nudge frequency"
+                    value={`${settings.nudgeFrequency}`}
+                    hint="msgs"
+                />
+                <ToggleRow
+                    api={props.api}
+                    label="Show compression summaries"
+                    enabled={settings.showCompression}
+                    onToggle={(enabled) => props.onConfigure({ showCompression: enabled })}
+                />
+                <ToggleRow
+                    api={props.api}
+                    label="Protect user messages"
+                    enabled={settings.protectUserMessages}
+                    onToggle={(enabled) => props.onConfigure({ protectUserMessages: enabled })}
+                />
+                <ToggleRow
+                    api={props.api}
+                    label="Turn protection"
+                    enabled={settings.turnProtection}
+                    onToggle={(enabled) => props.onConfigure({ turnProtection: enabled })}
+                />
+            </Card>
             <Card theme={theme} title="Session State">
                 <ManualModeToggle
                     api={props.api}
@@ -209,8 +259,9 @@ export function PanelDialog(props: {
     )
 }
 
-function ManualModeToggle(props: {
+function ToggleRow(props: {
     api: ViewApi
+    label: string
     enabled: boolean
     onToggle: (enabled: boolean) => void
 }) {
@@ -219,9 +270,9 @@ function ManualModeToggle(props: {
     const track = enabled ? theme.success : theme.error
     return (
         <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1}>
-            <box width={22}>
+            <box width={28}>
                 <text fg={theme.primary}>
-                    <b>Manual mode</b>
+                    <b>{props.label}</b>
                 </text>
             </box>
             <box
@@ -233,5 +284,20 @@ function ManualModeToggle(props: {
                 <text fg={theme.background}>{enabled ? "   ■" : "■   "}</text>
             </box>
         </box>
+    )
+}
+
+function ManualModeToggle(props: {
+    api: ViewApi
+    enabled: boolean
+    onToggle: (enabled: boolean) => void
+}) {
+    return (
+        <ToggleRow
+            api={props.api}
+            label="Manual mode"
+            enabled={props.enabled}
+            onToggle={props.onToggle}
+        />
     )
 }

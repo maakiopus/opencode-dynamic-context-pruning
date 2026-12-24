@@ -46,6 +46,16 @@ export interface NotifyPayload {
     duration?: number
 }
 
+const settings = z.object({
+    compressMode: z.enum(["range", "message"]),
+    showCompression: z.boolean(),
+    protectUserMessages: z.boolean(),
+    turnProtection: z.boolean(),
+    minContextLimit: z.union([z.number(), z.string()]),
+    maxContextLimit: z.union([z.number(), z.string()]),
+    nudgeFrequency: z.number(),
+})
+
 export const rpc = {
     id: "dcp",
     methods: {
@@ -58,9 +68,18 @@ export const rpc = {
                 blockedReason: z.string().optional(),
                 context,
                 stats,
+                settings,
             }),
         },
         manual: { input: session.extend({ enabled: z.boolean() }), output: z.object({}) },
+        configure: {
+            input: session.extend({
+                showCompression: z.boolean().optional(),
+                protectUserMessages: z.boolean().optional(),
+                turnProtection: z.boolean().optional(),
+            }),
+            output: z.object({}),
+        },
     },
     events: {
         panel: {

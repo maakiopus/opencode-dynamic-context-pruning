@@ -6,24 +6,8 @@ import type { ViewApi } from "../tui/types"
 import { rpc } from "./rpc"
 import { panelTheme } from "./theme"
 
-// session.synthetic exists on the host client (OpenCode 2.4.x); the plugin
-// types pinned here predate it, so reach it through a narrow cast.
-type SyntheticSessionClient = {
-    session: {
-        synthetic(input: {
-            sessionID: string
-            text: string
-            description?: string
-            delivery?: "steer" | "queue"
-            resume?: boolean
-            metadata?: Record<string, unknown>
-        }): Promise<unknown>
-    }
-}
-
 export async function setup(ctx: Plugin.Context) {
     const client = ctx.client.rpc(rpc)
-    const syntheticSession = ctx.client as unknown as SyntheticSessionClient
     const options = () => ({ location: ctx.location ?? ctx.data.location.default() })
     async function commandsEnabled() {
         try {
@@ -79,6 +63,7 @@ export async function setup(ctx: Plugin.Context) {
                         manualMode={data.manualMode}
                         canCompress={data.canCompress}
                         blockedReason={data.blockedReason}
+                        settings={data.settings}
                         onContext={() => {
                             void open("context")
                         }}
@@ -88,6 +73,12 @@ export async function setup(ctx: Plugin.Context) {
                         onManual={(enabled) => {
                             void client
                                 .manual({ sessionID, enabled }, options())
+                                .then(back)
+                                .catch(error)
+                        }}
+                        onConfigure={(patch) => {
+                            void client
+                                .configure({ sessionID, ...patch }, options())
                                 .then(back)
                                 .catch(error)
                         }}
@@ -144,31 +135,9 @@ export async function setup(ctx: Plugin.Context) {
             void open(event.data.page ?? "panel")
         }),
         client.events.on("notify", (event) => {
-            const notification = event.data
-            const route = ctx.ui.router.current()
-            if (
-                !notification.sessionID ||
-                route.type !== "session" ||
-                route.sessionID !== notification.sessionID
-            ) {
-                toast(notification)
-                return
-            }
-            // Send the summary into the transcript as a synthetic notice: the
-            // TUI renders only its description, as one collapsible line like
-            // "Instructions updated". resume:false keeps it from starting a
-            // new turn; the short text is also what the model receives.
-            const description = notification.description ?? notification.message
-            void syntheticSession.session
-                .synthetic({
-                    sessionID: notification.sessionID,
-                    text: description,
-                    description,
-                    delivery: "steer",
-                    resume: false,
-                    metadata: { source: "dcp" },
-                })
-                .catch(() => toast(notification))
+            // Server posts transcript notices via session.synthetic; this is
+            // only a fallback for payloads without a session.
+            toast(event.data)
         }),
         client.events.on("nudge", (event) => {
             const { sessionID, description } = event.data

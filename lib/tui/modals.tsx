@@ -68,9 +68,24 @@ export function openPanelModal(api: TuiApi, config: PluginConfig) {
                 api={api}
                 manualMode={!!data.state.manualMode}
                 canCompress={compressPermission(data.state, config) !== "deny"}
+                settings={{
+                    compressMode: config.compress.mode,
+                    showCompression: config.compress.showCompression,
+                    protectUserMessages: config.compress.protectUserMessages,
+                    turnProtection: config.turnProtection.enabled,
+                    minContextLimit: config.compress.minContextLimit,
+                    maxContextLimit: config.compress.maxContextLimit,
+                    nudgeFrequency: config.compress.nudgeFrequency,
+                }}
                 onContext={() => openContextModal(api, config)}
                 onStats={() => openStatsModal(api, config)}
                 onManual={(enabled) => setManualMode(api, config, data.state.sessionId, enabled)}
+                onConfigure={(patch) => {
+                    if (patch.showCompression !== undefined) config.compress.showCompression = patch.showCompression
+                    if (patch.protectUserMessages !== undefined) config.compress.protectUserMessages = patch.protectUserMessages
+                    if (patch.turnProtection !== undefined) config.turnProtection.enabled = patch.turnProtection
+                    openPanelModal(api, config)
+                }}
             />
         ))
     })
