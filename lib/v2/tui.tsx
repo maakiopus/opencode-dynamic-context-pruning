@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import type { Plugin } from "@opencode/plugin/tui"
 import { Show, createSignal } from "solid-js"
-import { ContextDialog, PanelDialog, StatsDialog, StatusDialog } from "../tui/dialogs"
+import { ContextDialog, StatsDialog, StatusDialog } from "../tui/dialogs"
 import type { ViewApi } from "../tui/types"
 import { rpc } from "./rpc"
 import { panelTheme } from "./theme"
@@ -52,38 +52,90 @@ export async function setup(ctx: Plugin.Context) {
             const back = () => {
                 void open()
             }
-            if (page === "context")
+            if (page === "context") {
                 show(() => <ContextDialog api={api} breakdown={data.context} onBack={back} />)
-            else if (page === "stats")
+                return
+            }
+            if (page === "stats") {
                 show(() => <StatsDialog api={api} report={data.stats} onBack={back} />)
-            else
-                show(() => (
-                    <PanelDialog
-                        api={api}
-                        manualMode={data.manualMode}
-                        canCompress={data.canCompress}
-                        blockedReason={data.blockedReason}
-                        settings={data.settings}
-                        onContext={() => {
-                            void open("context")
-                        }}
-                        onStats={() => {
-                            void open("stats")
-                        }}
-                        onManual={(enabled) => {
-                            void client
-                                .manual({ sessionID, enabled }, options())
-                                .then(back)
-                                .catch(error)
-                        }}
-                        onConfigure={(patch) => {
-                            void client
-                                .configure({ sessionID, ...patch }, options())
-                                .then(back)
-                                .catch(error)
-                        }}
-                    />
-                ))
+                return
+            }
+
+            const choice = await ctx.ui.dialog.select({
+                title: "DCP",
+                options: [
+                    {
+                        title: `Manual mode: ${data.manualMode ? "On" : "Off"}`,
+                        value: "manual",
+                        description: "Require /dcp-compress to trigger compression",
+                        category: "Session",
+                    },
+                    {
+                        title: `Show compression summaries: ${data.settings.showCompression ? "On" : "Off"}`,
+                        value: "showCompression",
+                        description: "Show compression details in DCP notices",
+                        category: "Session",
+                    },
+                    {
+                        title: `Protect user messages: ${data.settings.protectUserMessages ? "On" : "Off"}`,
+                        value: "protectUserMessages",
+                        description: "Never compress user prompts",
+                        category: "Session",
+                    },
+                    {
+                        title: `Turn protection: ${data.settings.turnProtection ? "On" : "Off"}`,
+                        value: "turnProtection",
+                        description: "Keep recent turns from being compressed",
+                        category: "Session",
+                    },
+                    {
+                        title: "Context",
+                        value: "context",
+                        description: `Token usage · ${Math.max(0, data.context.total).toLocaleString()} tokens`,
+                        category: "Views",
+                    },
+                    {
+                        title: "Stats",
+                        value: "stats",
+                        description: `${data.stats.sessionTokens.toLocaleString()} tokens saved this session`,
+                        category: "Views",
+                    },
+                    {
+                        title: `Mode: ${data.settings.compressMode}`,
+                        value: "mode",
+                        description: `${String(data.settings.minContextLimit)} min · ${String(data.settings.maxContextLimit)} max · nudge every ${data.settings.nudgeFrequency} msgs`,
+                        category: "Info",
+                        disabled: true,
+                    },
+                    {
+                        title: `Compression command: ${data.canCompress ? "enabled" : "disabled"}`,
+                        value: "command",
+                        description: data.blockedReason ?? "Use /dcp-compress [focus]",
+                        category: "Info",
+                        disabled: true,
+                    },
+                ],
+            })
+
+            if (!choice) return
+            if (choice === "context") return void open("context")
+            if (choice === "stats") return void open("stats")
+            if (choice === "manual") {
+                await client.manual({ sessionID, enabled: !data.manualMode }, options())
+                return void open()
+            }
+            if (choice === "showCompression") {
+                await client.configure({ sessionID, showCompression: !data.settings.showCompression }, options())
+                return void open()
+            }
+            if (choice === "protectUserMessages") {
+                await client.configure({ sessionID, protectUserMessages: !data.settings.protectUserMessages }, options())
+                return void open()
+            }
+            if (choice === "turnProtection") {
+                await client.configure({ sessionID, turnProtection: !data.settings.turnProtection }, options())
+                return void open()
+            }
         } catch (cause) {
             error(cause)
         }
