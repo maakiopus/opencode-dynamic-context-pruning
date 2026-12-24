@@ -410,15 +410,27 @@ export async function setup(ctx: Plugin.Context) {
                             const pending = state.pendingManualTrigger
                             if (!pending) return
                             allowed(state)
-                            state.pendingManualTrigger = null
+                            // Keep pendingManualTrigger: the context hook rewrites the
+                            // short visible prompt below into the full trigger before
+                            // the model sees it, so users don't get a wall of text.
                             return pending.prompt
                         })
-                        if (prompt)
+                        if (prompt) {
+                            const rawArgs = invocation.prompt.text.trim()
+                            const label =
+                                name === "dcp-compress"
+                                    ? rawArgs
+                                        ? `/dcp-compress ${rawArgs}`
+                                        : "/dcp-compress"
+                                    : rawArgs
+                                      ? `/dcp ${rawArgs}`
+                                      : "/dcp compress"
                             await ctx.session.prompt({
                                 sessionID: invocation.sessionID,
-                                text: prompt,
+                                text: label,
                                 delivery: invocation.delivery,
                             })
+                        }
                     },
                 })
         })
