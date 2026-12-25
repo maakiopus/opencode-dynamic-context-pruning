@@ -329,10 +329,13 @@ export type DcpSetting =
           value: string
       }
 
-export function DcpSettingsDialog(props: { api: ViewApi; settings: DcpSetting[] }) {
+export function DcpSettingsDialog(props: {
+    api: ViewApi
+    settings: DcpSetting[] | (() => DcpSetting[])
+}) {
     const theme = props.api.theme.current
     const [selected, setSelected] = createSignal(0)
-    const rows = () => props.settings
+    const rows = () => (typeof props.settings === "function" ? props.settings() : props.settings)
     const labelWidth = 28
     const valueWidth = 10
 
