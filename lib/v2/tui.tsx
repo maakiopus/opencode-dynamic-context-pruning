@@ -2,13 +2,7 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import { Show, createSignal } from "solid-js"
 import { formatTokenCount } from "../ui/utils"
-import {
-    ContextDialog,
-    DcpSettingsDialog,
-    type DcpSetting,
-    StatsDialog,
-    StatusDialog,
-} from "../tui/dialogs"
+import { ContextDialog, StatsDialog, StatusDialog } from "../tui/dialogs"
 import type { ViewApi } from "../tui/types"
 import { rpc } from "./rpc"
 import { panelTheme } from "./theme"
@@ -67,137 +61,46 @@ export async function setup(ctx: Plugin.Context) {
                 show(() => <StatsDialog api={api} report={data.stats} onBack={back} />)
                 return
             }
-
-            const settings: DcpSetting[] = [
-                {
-                    id: "manual",
-                    title: "Manual mode",
-                    category: "Session",
-                    kind: "toggle",
-                    value: data.manualMode,
-                    onChange: (enabled) => {
-                        void client
-                            .manual({ sessionID, enabled }, options())
-                            .then(back)
-                            .catch(error)
-                    },
-                },
-                {
-                    id: "showCompression",
-                    title: "Show compression summaries",
-                    category: "Session",
-                    kind: "toggle",
-                    value: data.settings.showCompression,
-                    onChange: (enabled) => {
-                        void client
-                            .configure({ sessionID, showCompression: enabled }, options())
-                            .then(back)
-                            .catch(error)
-                    },
-                },
-                {
-                    id: "protectUserMessages",
-                    title: "Protect user messages",
-                    category: "Session",
-                    kind: "toggle",
-                    value: data.settings.protectUserMessages,
-                    onChange: (enabled) => {
-                        void client
-                            .configure({ sessionID, protectUserMessages: enabled }, options())
-                            .then(back)
-                            .catch(error)
-                    },
-                },
-                {
-                    id: "turnProtection",
-                    title: "Turn protection",
-                    category: "Session",
-                    kind: "toggle",
-                    value: data.settings.turnProtection,
-                    onChange: (enabled) => {
-                        void client
-                            .configure({ sessionID, turnProtection: enabled }, options())
-                            .then(back)
-                            .catch(error)
-                    },
-                },
-                {
-                    id: "footerIndicator",
-                    title: "Footer indicator",
-                    category: "Session",
-                    kind: "toggle",
-                    value: data.settings.footerIndicator,
-                    onChange: (enabled) => {
-                        void client
-                            .configure({ sessionID, footerIndicator: enabled }, options())
-                            .then(back)
-                            .catch(error)
-                    },
-                },
-                {
-                    id: "context",
-                    title: "Context",
-                    category: "Views",
-                    kind: "action",
-                    value: "Open",
-                    onSelect: () => void open("context"),
-                },
-                {
-                    id: "stats",
-                    title: "Stats",
-                    category: "Views",
-                    kind: "action",
-                    value: "Open",
-                    onSelect: () => void open("stats"),
-                },
-                {
-                    id: "mode",
-                    title: "Mode",
-                    category: "Info",
-                    kind: "info",
-                    value: data.settings.compressMode,
-                },
-                {
-                    id: "limits",
-                    title: "Context limits",
-                    category: "Info",
-                    kind: "info",
-                    value: `${String(data.settings.minContextLimit)}/${String(data.settings.maxContextLimit)}`,
-                },
-                {
-                    id: "nudge",
-                    title: "Nudge frequency",
-                    category: "Info",
-                    kind: "info",
-                    value: `${data.settings.nudgeFrequency} msgs`,
-                },
-                {
-                    id: "savedSession",
-                    title: "Saved this session",
-                    category: "Info",
-                    kind: "info",
-                    value: formatTokenCount(data.stats.sessionTokens, true),
-                },
-                {
-                    id: "savedAllTime",
-                    title: "Saved all-time",
-                    category: "Info",
-                    kind: "info",
-                    value: formatTokenCount(data.stats.allTime.totalTokens, true),
-                },
-                {
-                    id: "command",
-                    title: "Compression command",
-                    category: "Info",
-                    kind: "info",
-                    value: data.canCompress ? "enabled" : "disabled",
-                },
-            ]
-
-            show(() => <DcpSettingsDialog api={api} settings={settings} />)
+            await openSettings(sessionID)
         } catch (cause) {
             error(cause)
         }
+    }
+    type SelectOptions = Parameters<typeof ctx.ui.dialog.select>[0] & {
+        actions?: Array<{
+            title: string
+            bind?: string
+            selection?: "required" | "none"
+            onTrigger: (value?: string) => void
+        }>
+    }
+    type PanelRow = {
+        id: string
+        title: string
+        category: string
+        value: string
+        values?: string[]
+        set?: (value: string) => Promise<unknown>
+        open?: () => void
+    }
+    function boolRow(
+        id: string,
+        title: string,
+        category: string,
+        enabled: boolean,
+        set: (enabled: boolean) => Promise<unknown>,
+    ): PanelRow {
+        return {
+            id,
+            title,
+            category,
+            value: enabled ? "on" : "off",
+            values: ["off", "on"],
+            set: (value) => set(value === "on"),
+        }
+    }
+    function presets(current: string, list: string[]): string[] {
+        return list.includes(current) ? list : [current, ...list]
     }
     function error(cause: unknown) {
         const message =
@@ -208,14 +111,213 @@ export async function setup(ctx: Plugin.Context) {
                   : String(cause)
         show(() => <StatusDialog api={api} title="DCP" eyebrow="DCP Error" message={message} />)
     }
-    const [reminders, setReminders] = createSignal<Readonly<Record<string, string>>>({})
+    async function openSettings(sessionID: string) {
+        const select = ctx.ui.dialog.select as (
+            options: SelectOptions,
+        ) => Promise<string | undefined>
+        let selected: string | undefined
+        while (true) {
+            try {
+                const data = await client.snapshot({ sessionID }, options())
+                const s = data.settings
+                const rows: PanelRow[] = [
+                    boolRow("manual", "Manual mode", "Session", data.manualMode, (enabled) =>
+                        client.manual({ sessionID, enabled }, options()),
+                    ),
+                    boolRow(
+                        "showCompression",
+                        "Show compression summaries",
+                        "Session",
+                        s.showCompression,
+                        (enabled) =>
+                            client.configure({ sessionID, showCompression: enabled }, options()),
+                    ),
+                    boolRow(
+                        "protectUserMessages",
+                        "Protect user messages",
+                        "Session",
+                        s.protectUserMessages,
+                        (enabled) =>
+                            client.configure(
+                                { sessionID, protectUserMessages: enabled },
+                                options(),
+                            ),
+                    ),
+                    boolRow(
+                        "turnProtection",
+                        "Turn protection",
+                        "Session",
+                        s.turnProtection,
+                        (enabled) =>
+                            client.configure({ sessionID, turnProtection: enabled }, options()),
+                    ),
+                    boolRow(
+                        "footerIndicator",
+                        "Footer indicator",
+                        "Session",
+                        s.footerIndicator,
+                        (enabled) =>
+                            client.configure({ sessionID, footerIndicator: enabled }, options()),
+                    ),
+                    {
+                        id: "mode",
+                        title: "Mode",
+                        category: "Compression",
+                        value: s.compressMode,
+                        values: ["range", "message"],
+                        set: (value) =>
+                            client.configure(
+                                { sessionID, mode: value as "range" | "message" },
+                                options(),
+                            ),
+                    },
+                    {
+                        id: "min",
+                        title: "Min context limit",
+                        category: "Compression",
+                        value: String(s.minContextLimit),
+                        values: presets(String(s.minContextLimit), ["40%", "50%", "60%", "70%"]),
+                        set: (value) =>
+                            client.configure({ sessionID, minContextLimit: value }, options()),
+                    },
+                    {
+                        id: "max",
+                        title: "Max context limit",
+                        category: "Compression",
+                        value: String(s.maxContextLimit),
+                        values: presets(String(s.maxContextLimit), ["50%", "60%", "70%", "80%"]),
+                        set: (value) =>
+                            client.configure({ sessionID, maxContextLimit: value }, options()),
+                    },
+                    {
+                        id: "nudge",
+                        title: "Nudge frequency",
+                        category: "Compression",
+                        value: `${s.nudgeFrequency} msgs`,
+                        values: presets(String(s.nudgeFrequency), [
+                            "5",
+                            "10",
+                            "15",
+                            "20",
+                            "30",
+                            "50",
+                        ]),
+                        set: (value) =>
+                            client.configure(
+                                { sessionID, nudgeFrequency: Number(value) },
+                                options(),
+                            ),
+                    },
+                    {
+                        id: "context",
+                        title: "Context",
+                        category: "Views",
+                        value: "Open",
+                        open: () => void open("context"),
+                    },
+                    {
+                        id: "stats",
+                        title: "Stats",
+                        category: "Views",
+                        value: "Open",
+                        open: () => void open("stats"),
+                    },
+                    {
+                        id: "savedSession",
+                        title: "Saved this session",
+                        category: "Info",
+                        value: formatTokenCount(data.stats.sessionTokens, true),
+                    },
+                    {
+                        id: "savedAllTime",
+                        title: "Saved all-time",
+                        category: "Info",
+                        value: formatTokenCount(data.stats.allTime.totalTokens, true),
+                    },
+                    {
+                        id: "command",
+                        title: "Compression command",
+                        category: "Info",
+                        value: data.canCompress ? "enabled" : "disabled",
+                    },
+                ]
+                let pending: { id: string; dir: 1 | -1 } | undefined
+                const choice = await select({
+                    title: "DCP Settings",
+                    placeholder: "Search DCP settings",
+                    current: selected,
+                    options: rows.map((row) => ({
+                        title: row.title,
+                        category: row.category,
+                        footer: row.value,
+                        value: row.id,
+                    })),
+                    actions: [
+                        {
+                            title: "Previous value",
+                            bind: "left",
+                            selection: "required",
+                            onTrigger: (value) => {
+                                pending = { id: String(value), dir: -1 }
+                                ctx.ui.dialog.clear()
+                            },
+                        },
+                        {
+                            title: "Next value",
+                            bind: "right",
+                            selection: "required",
+                            onTrigger: (value) => {
+                                pending = { id: String(value), dir: 1 }
+                                ctx.ui.dialog.clear()
+                            },
+                        },
+                    ],
+                })
+                if (pending) {
+                    selected = pending.id
+                    const target = rows.find((item) => item.id === pending!.id)
+                    if (target) await cycleRow(target, pending.dir)
+                    continue
+                }
+                if (choice === undefined) return
+                selected = choice
+                const row = rows.find((item) => item.id === choice)
+                if (!row) return
+                if (row.open) {
+                    row.open()
+                    return
+                }
+                await cycleRow(row, 1)
+            } catch (cause) {
+                error(cause)
+                return
+            }
+        }
+    }
+    function cycleRow(row: PanelRow, dir: 1 | -1): Promise<unknown> | undefined {
+        if (!row.set || !row.values || row.values.length === 0) return
+        const index = row.values.indexOf(row.value)
+        const next = row.values[(index + dir + row.values.length) % row.values.length]
+        if (next === row.value) return
+        return row.set(next)
+    }
+    const [reminders, setReminders] = createSignal<
+        Readonly<Record<string, { text: string; warning: boolean }>>
+    >({})
     function ReminderStatus(props: { sessionID?: string }) {
-        const text = () => (props.sessionID ? reminders()[props.sessionID] : undefined)
+        const entry = () => (props.sessionID ? reminders()[props.sessionID] : undefined)
         return (
-            <Show when={text()}>
-                {(value: () => string) => (
-                    <text fg={panelTheme(ctx.theme).textMuted} wrapMode="none">
-                        {`◆ ${value()}`}
+            <Show when={entry()}>
+                {(value: () => { text: string; warning: boolean }) => (
+                    <text
+                        fg={
+                            value().warning
+                                ? panelTheme(ctx.theme).warning
+                                : panelTheme(ctx.theme).textMuted
+                        }
+                        wrapMode="none"
+                    >
+                        {`◆ ${value().text}`}
                     </text>
                 )}
             </Show>
@@ -251,10 +353,10 @@ export async function setup(ctx: Plugin.Context) {
             toast(event.data)
         }),
         client.events.on("nudge", (event) => {
-            const { sessionID, description } = event.data
+            const { sessionID, text, warning } = event.data
             setReminders((previous) => {
                 const next = { ...previous }
-                if (description) next[sessionID] = description
+                if (text) next[sessionID] = { text, warning: !!warning }
                 else delete next[sessionID]
                 return next
             })

@@ -79,6 +79,10 @@ export const rpc = {
                 protectUserMessages: z.boolean().optional(),
                 turnProtection: z.boolean().optional(),
                 footerIndicator: z.boolean().optional(),
+                mode: z.enum(["range", "message"]).optional(),
+                minContextLimit: z.union([z.number(), z.string()]).optional(),
+                maxContextLimit: z.union([z.number(), z.string()]).optional(),
+                nudgeFrequency: z.number().optional(),
             }),
             output: z.object({}),
         },
@@ -94,7 +98,8 @@ export const rpc = {
         nudge: {
             schema: z.object({
                 sessionID: z.string(),
-                description: z.string().nullable(),
+                text: z.string().nullable(),
+                warning: z.boolean().optional(),
             }),
         },
     },

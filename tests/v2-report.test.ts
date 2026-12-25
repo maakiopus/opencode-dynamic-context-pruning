@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { Logger } from "../lib/logger"
 import {
+    formatContextFooter,
     formatNoticeDescription,
     formatNudgeDescription,
     formatToastMessage,
@@ -107,4 +108,10 @@ test("nudge descriptions name the reminder kind", () => {
         ),
         "DCP: long iteration — compress closed work",
     )
+})
+
+test("context footer formats a compact usage metric", () => {
+    assert.equal(formatContextFooter(372000, 1000000), "37% 372K/1M")
+    assert.equal(formatContextFooter(120000, 200000), "60% 120K/200K")
+    assert.equal(formatContextFooter(500, 0), "500")
 })

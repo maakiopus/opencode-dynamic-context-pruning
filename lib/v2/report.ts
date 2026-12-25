@@ -89,6 +89,19 @@ export function formatNudgeDescription(text: string): string {
     return `DCP: ${firstLine ?? "compress recommended"}`
 }
 
+function compactTokens(tokens: number): string {
+    if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`
+    if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1).replace(/\.0$/, "")}K`
+    return String(Math.round(tokens))
+}
+
+// Compact context usage metric for the prompt footer: "37% 372K/1M".
+export function formatContextFooter(used: number, limit: number): string {
+    const usedStr = compactTokens(used)
+    if (!limit || limit <= 0) return usedStr
+    return `${Math.round((used / limit) * 100)}% ${usedStr}/${compactTokens(limit)}`
+}
+
 // Extension point for V2 reports. The TUI client turns these into synthetic
 // transcript notices (description shown as one line), so keep the payload's
 // description short: synthetic text is also delivered to the model.

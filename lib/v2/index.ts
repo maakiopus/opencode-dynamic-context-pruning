@@ -31,13 +31,13 @@ import {
     syncCompressionBlocks,
 } from "../messages"
 import { cleanResponsesEvent, cleanResponsesStream } from "../messages/utils"
-import { countTokens } from "../token-utils"
+import { countTokens, getCurrentTokenUsage } from "../token-utils"
 import { matchesGlob } from "../protected-patterns"
 import { history, project } from "./messages"
 import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
 import { rpc, type NotifyPayload } from "./rpc"
-import { formatNudgeDescription, report } from "./report"
+import { formatContextFooter, report } from "./report"
 
 export { report }
 
@@ -96,8 +96,9 @@ export async function setup(ctx: Plugin.Context) {
     let notify: ((payload: NotifyPayload) => Promise<void>) | null = null
     let emitPanel:
         ((sessionID: string, page?: "panel" | "context" | "stats") => Promise<void>) | null = null
-    let emitNudge: ((sessionID: string, description: string | null) => Promise<void>) | null = null
-    const lastNudge = new Map<string, string | null>()
+    let emitNudge:
+        ((sessionID: string, text: string | null, warning?: boolean) => Promise<void>) | null = null
+    const lastFooter = new Map<string, string>()
 
     async function postIgnoredMessage(sessionID: string, text: string) {
         const servicePath = join(
@@ -278,23 +279,21 @@ export async function setup(ctx: Plugin.Context) {
                     kind === "context",
                 )
                 injectMessageIds(state, config, view.messages, priorities)
-                // Surface the active reminder as a one-line TUI footer item.
-                // The nudge itself is consumed by the system prompt handler
-                // below, so emit before that runs; dedupe on the short label.
+                // Keep the prompt footer to a compact context usage metric
+                // ("37% 372K/1M"), highlighted while a compression nudge is active.
                 const nudge = state.systemPromptNudge
-                const rawNudgeDescription =
-                    nudge && nudge.sessionId === event.sessionID
-                        ? formatNudgeDescription(nudge.text)
-                        : null
-                // When the footer indicator is disabled, suppress it (emit null
-                // once to clear any reminder already shown).
-                const nudgeDescription = config.footerIndicator ? rawNudgeDescription : null
-                if (lastNudge.get(event.sessionID) !== nudgeDescription) {
-                    lastNudge.set(event.sessionID, nudgeDescription)
+                const nudgeActive = !!nudge && nudge.sessionId === event.sessionID
+                const used = getCurrentTokenUsage(state, view.messages)
+                const footerText = config.footerIndicator
+                    ? formatContextFooter(used, state.modelContextLimit ?? 0)
+                    : null
+                const footerKey = footerText === null ? "" : `${footerText}|${nudgeActive ? 1 : 0}`
+                if (lastFooter.get(event.sessionID) !== footerKey) {
+                    lastFooter.set(event.sessionID, footerKey)
                     try {
-                        await emitNudge?.(event.sessionID, nudgeDescription)
+                        await emitNudge?.(event.sessionID, footerText, nudgeActive)
                     } catch (error) {
-                        logger.debug("Failed to emit DCP nudge event", { error: String(error) })
+                        logger.debug("Failed to emit DCP footer event", { error: String(error) })
                     }
                 }
                 applyPendingManualTrigger(state, view.messages, logger)
@@ -501,8 +500,15 @@ export async function setup(ctx: Plugin.Context) {
                 if (patch.footerIndicator !== undefined) {
                     config.footerIndicator = patch.footerIndicator
                     // Clear any reminder already shown in the prompt footer.
-                    if (!patch.footerIndicator) await emitNudge?.(sessionID, null)
+                    if (!patch.footerIndicator) await emitNudge?.(sessionID, null, false)
                 }
+                if (patch.mode !== undefined) config.compress.mode = patch.mode
+                if (patch.minContextLimit !== undefined)
+                    config.compress.minContextLimit = patch.minContextLimit as number | `${number}%`
+                if (patch.maxContextLimit !== undefined)
+                    config.compress.maxContextLimit = patch.maxContextLimit as number | `${number}%`
+                if (patch.nudgeFrequency !== undefined && patch.nudgeFrequency >= 1)
+                    config.compress.nudgeFrequency = Math.round(patch.nudgeFrequency)
                 return {}
             }),
     })
@@ -533,11 +539,11 @@ export async function setup(ctx: Plugin.Context) {
     }
     emitPanel = (sessionID, page = "panel") =>
         registration.events.emit("panel", { sessionID, page })
-    emitNudge = (sessionID, description) =>
-        registration.events.emit("nudge", { sessionID, description })
+    emitNudge = (sessionID, text, warning = false) =>
+        registration.events.emit("nudge", { sessionID, text, warning })
     return () => {
         sessions.clear()
         limits.clear()
-        lastNudge.clear()
+        lastFooter.clear()
     }
 }
