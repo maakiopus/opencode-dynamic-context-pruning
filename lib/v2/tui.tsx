@@ -40,6 +40,10 @@ export async function setup(ctx: Plugin.Context) {
         ctx.ui.dialog.show(render)
         ctx.ui.dialog.set({ size: "xlarge" })
     }
+    function showMedium(render: Parameters<typeof ctx.ui.dialog.show>[0]) {
+        ctx.ui.dialog.show(render)
+        ctx.ui.dialog.set({ size: "medium" })
+    }
     async function open(page: "panel" | "context" | "stats" = "panel") {
         const route = ctx.ui.router.current()
         if (route.type !== "session") {
@@ -80,6 +84,9 @@ export async function setup(ctx: Plugin.Context) {
                   ? String(cause.message)
                   : String(cause)
         show(() => <StatusDialog api={api} title="DCP" eyebrow="DCP Error" message={message} />)
+    }
+    function presets(current: string, list: string[]): string[] {
+        return list.includes(current) ? list : [current, ...list]
     }
     async function openSettings(sessionID: string) {
         const snap = await client.snapshot({ sessionID }, options())
@@ -155,29 +162,59 @@ export async function setup(ctx: Plugin.Context) {
                 id: "mode",
                 title: "Mode",
                 category: "Compression",
-                kind: "info",
+                kind: "cycle",
                 value: cfg().compressMode,
+                values: ["range", "message"],
+                onChange: (v) => {
+                    void client
+                        .configure({ sessionID, mode: v as "range" | "message" }, options())
+                        .then(() =>
+                            setCfg((s) => ({ ...s, compressMode: v as "range" | "message" })),
+                        )
+                        .catch(error)
+                },
             },
             {
                 id: "min",
                 title: "Min context limit",
                 category: "Compression",
-                kind: "info",
+                kind: "cycle",
                 value: String(cfg().minContextLimit),
+                values: presets(String(cfg().minContextLimit), ["40%", "50%", "60%", "70%"]),
+                onChange: (v) => {
+                    void client
+                        .configure({ sessionID, minContextLimit: v }, options())
+                        .then(() => setCfg((s) => ({ ...s, minContextLimit: v })))
+                        .catch(error)
+                },
             },
             {
                 id: "max",
                 title: "Max context limit",
                 category: "Compression",
-                kind: "info",
+                kind: "cycle",
                 value: String(cfg().maxContextLimit),
+                values: presets(String(cfg().maxContextLimit), ["50%", "60%", "70%", "80%"]),
+                onChange: (v) => {
+                    void client
+                        .configure({ sessionID, maxContextLimit: v }, options())
+                        .then(() => setCfg((s) => ({ ...s, maxContextLimit: v })))
+                        .catch(error)
+                },
             },
             {
                 id: "nudge",
                 title: "Nudge frequency",
                 category: "Compression",
-                kind: "info",
-                value: `${cfg().nudgeFrequency} msgs`,
+                kind: "cycle",
+                value: String(cfg().nudgeFrequency),
+                values: presets(String(cfg().nudgeFrequency), ["5", "10", "15", "20", "30", "50"]),
+                onChange: (v) => {
+                    void client
+                        .configure({ sessionID, nudgeFrequency: Number(v) }, options())
+                        .then(() => setCfg((s) => ({ ...s, nudgeFrequency: Number(v) })))
+                        .catch(error)
+                },
             },
             {
                 id: "context",
@@ -217,7 +254,7 @@ export async function setup(ctx: Plugin.Context) {
                 value: snap.canCompress ? "enabled" : "disabled",
             },
         ]
-        show(() => <DcpSettingsDialog api={api} settings={settings} />)
+        showMedium(() => <DcpSettingsDialog api={api} settings={settings} />)
     }
     const [reminders, setReminders] = createSignal<
         Readonly<Record<string, { text: string; warning: boolean }>>

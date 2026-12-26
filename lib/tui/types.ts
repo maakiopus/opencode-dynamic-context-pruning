@@ -2,7 +2,7 @@ import type { TuiPluginModule } from "@opencode-ai/plugin/tui"
 import type { buildStatsReport } from "../commands/stats"
 
 export type TuiApi = Parameters<NonNullable<TuiPluginModule["tui"]>>[0]
-export type Theme = Pick<
+type BaseTheme = Pick<
     TuiApi["theme"]["current"],
     | "primary"
     | "accent"
@@ -16,6 +16,13 @@ export type Theme = Pick<
     | "warning"
     | "error"
 >
+export type Theme = BaseTheme & {
+    rowActiveBg?: BaseTheme["text"]
+    rowActiveText?: BaseTheme["text"]
+    rowActiveValue?: BaseTheme["text"]
+    rowBar?: BaseTheme["text"]
+    detailText?: BaseTheme["text"]
+}
 export type ThemeColor = keyof Theme
 export type ViewApi = {
     theme: { readonly current: Theme }

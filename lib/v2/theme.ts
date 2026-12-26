@@ -9,10 +9,15 @@ type CurrentTheme = {
         text: {
             base: Color
             muted: Color
-            action: Record<Action, { base: Color }>
+            action: Record<Action, { base: Color; focused: Color }>
+            formfield: { focused: Color }
             feedback: Record<Feedback, { base: Color }>
         }
-        background: { base: Color; raised: { base: Color } }
+        background: {
+            base: Color
+            raised: { base: Color }
+            action: Record<Action, { focused: Color }>
+        }
         border: { base: Color }
     }
 }
@@ -47,6 +52,11 @@ export function panelTheme(source: CurrentTheme | EarlierTheme): Theme {
             success: theme.text.feedback.success.base,
             warning: theme.text.feedback.warning.base,
             error: theme.text.feedback.error.base,
+            rowActiveBg: theme.background.action.primary.focused,
+            rowActiveText: theme.text.action.primary.focused,
+            rowActiveValue: theme.text.action.primary.focused,
+            rowBar: theme.text.formfield.focused,
+            detailText: theme.text.muted,
         }
     }
 
@@ -63,5 +73,10 @@ export function panelTheme(source: CurrentTheme | EarlierTheme): Theme {
         success: theme.text.feedback.success.default,
         warning: theme.text.feedback.warning.default,
         error: theme.text.feedback.error.default,
+        rowActiveBg: theme.background.surface.offset,
+        rowActiveText: theme.text.action.primary.default,
+        rowActiveValue: theme.text.action.secondary.default,
+        rowBar: theme.text.action.primary.default,
+        detailText: theme.text.subdued,
     }
 }
