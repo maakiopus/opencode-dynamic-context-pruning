@@ -38,11 +38,11 @@ export async function setup(ctx: Plugin.Context) {
     function show(render: Parameters<typeof ctx.ui.dialog.show>[0]) {
         // show() replaces the dialog with default size "medium"; resize afterwards.
         ctx.ui.dialog.show(render)
-        ctx.ui.dialog.set({ size: "xlarge" })
+        ctx.ui.dialog.set({ size: "xlarge", centered: true })
     }
     function showMedium(render: Parameters<typeof ctx.ui.dialog.show>[0]) {
         ctx.ui.dialog.show(render)
-        ctx.ui.dialog.set({ size: "medium" })
+        ctx.ui.dialog.set({ size: "medium", centered: true })
     }
     async function open(page: "panel" | "context" | "stats" = "panel") {
         const route = ctx.ui.router.current()

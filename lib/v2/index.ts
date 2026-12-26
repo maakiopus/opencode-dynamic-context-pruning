@@ -41,7 +41,7 @@ import { history, project } from "./messages"
 import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
 import { rpc, type NotifyPayload } from "./rpc"
-import { formatContextFooter, report } from "./report"
+import { formatContextFooter, formatNudgeDescription, report } from "./report"
 
 export { report }
 
@@ -103,6 +103,7 @@ export async function setup(ctx: Plugin.Context) {
     let emitNudge:
         ((sessionID: string, text: string | null, warning?: boolean) => Promise<void>) | null = null
     const lastFooter = new Map<string, string>()
+    const announcedNudge = new Map<string, string>()
 
     async function postIgnoredMessage(sessionID: string, text: string) {
         const servicePath = join(
@@ -310,6 +311,19 @@ export async function setup(ctx: Plugin.Context) {
                     } catch (error) {
                         logger.debug("Failed to emit DCP footer event", { error: String(error) })
                     }
+                }
+                const nudgeText = nudgeActive ? nudge!.text : null
+                if (!nudgeText) {
+                    announcedNudge.delete(event.sessionID)
+                } else if (announcedNudge.get(event.sessionID) !== nudgeText) {
+                    announcedNudge.set(event.sessionID, nudgeText)
+                    const reminder = formatNudgeDescription(nudgeText)
+                    void postIgnoredMessage(event.sessionID, `◆ ${reminder}`).catch((error) => {
+                        logger.debug("Failed to post DCP reminder to chat", {
+                            error: String(error),
+                        })
+                        announcedNudge.delete(event.sessionID)
+                    })
                 }
                 applyPendingManualTrigger(state, view.messages, logger)
                 event.messages = view.restore()
@@ -560,5 +574,6 @@ export async function setup(ctx: Plugin.Context) {
         sessions.clear()
         limits.clear()
         lastFooter.clear()
+        announcedNudge.clear()
     }
 }
