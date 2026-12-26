@@ -102,5 +102,11 @@ export const rpc = {
                 warning: z.boolean().optional(),
             }),
         },
+        reminder: {
+            schema: z.object({
+                sessionID: z.string(),
+                text: z.string(),
+            }),
+        },
     },
 } as const

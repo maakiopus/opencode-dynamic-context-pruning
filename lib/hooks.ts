@@ -60,6 +60,8 @@ export function createSystemPromptHandler(
     logger: Logger,
     config: PluginConfig,
     prompts: PromptStore,
+    onNudgeInjected?: (input: { sessionID: string; text: string }) => void | Promise<void>,
+    consumeNudge = true,
 ) {
     return async (
         input: { sessionID?: string; model: { limit: { context: number } } },
@@ -97,18 +99,21 @@ export function createSystemPromptHandler(
             !!state.manualMode,
             state.isSubAgent && config.experimental.allowSubAgents,
         )
+        let injectedNudge: { sessionID: string; text: string } | undefined
         if (state.systemPromptNudge) {
             const nudge = state.systemPromptNudge
-            state.systemPromptNudge = null
             if (input.sessionID && nudge.sessionId === input.sessionID) {
                 newPrompt += "\n\n" + nudge.text
+                injectedNudge = { sessionID: input.sessionID, text: nudge.text }
             }
+            if (consumeNudge) state.systemPromptNudge = null
         }
         if (output.system.length > 0) {
             output.system[output.system.length - 1] += "\n\n" + newPrompt
         } else {
             output.system.push(newPrompt)
         }
+        if (injectedNudge && consumeNudge) await onNudgeInjected?.(injectedNudge)
     }
 }
 

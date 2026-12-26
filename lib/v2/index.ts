@@ -102,8 +102,10 @@ export async function setup(ctx: Plugin.Context) {
         ((sessionID: string, page?: "panel" | "context" | "stats") => Promise<void>) | null = null
     let emitNudge:
         ((sessionID: string, text: string | null, warning?: boolean) => Promise<void>) | null = null
+    let emitReminder: ((sessionID: string, text: string) => Promise<void>) | null = null
     const lastFooter = new Map<string, string>()
-    const announcedNudge = new Map<string, string>()
+    const pendingNudgeNotice = new Map<string, { key: string; text: string }>()
+    const consumedNudgeNotice = new Map<string, string>()
 
     async function postIgnoredMessage(sessionID: string, text: string) {
         const servicePath = join(
@@ -313,26 +315,42 @@ export async function setup(ctx: Plugin.Context) {
                     }
                 }
                 const nudgeText = nudgeActive ? nudge!.text : null
-                if (!nudgeText) {
-                    announcedNudge.delete(event.sessionID)
-                } else if (announcedNudge.get(event.sessionID) !== nudgeText) {
-                    announcedNudge.set(event.sessionID, nudgeText)
-                    const reminder = formatNudgeDescription(nudgeText)
-                    void postIgnoredMessage(event.sessionID, `◆ ${reminder}`).catch((error) => {
-                        logger.debug("Failed to post DCP reminder to chat", {
-                            error: String(error),
-                        })
-                        announcedNudge.delete(event.sessionID)
+                const anchorIds = new Set([
+                    ...state.nudges.contextLimitAnchors,
+                    ...state.nudges.turnNudgeAnchors,
+                    ...state.nudges.iterationNudgeAnchors,
+                ])
+                const anchorKey = [...anchorIds].sort().join(",")
+                const nudgeKey = nudgeText ? `${kind}:${anchorKey}:${nudgeText}` : null
+                if (!nudgeText || !nudgeKey) {
+                    pendingNudgeNotice.delete(event.sessionID)
+                    consumedNudgeNotice.delete(event.sessionID)
+                } else if (consumedNudgeNotice.get(event.sessionID) !== nudgeKey) {
+                    pendingNudgeNotice.set(event.sessionID, {
+                        key: nudgeKey,
+                        text: formatNudgeDescription(nudgeText),
                     })
                 }
                 applyPendingManualTrigger(state, view.messages, logger)
                 event.messages = view.restore()
                 const system = { system: event.system.map((part) => part.text) }
+                let confirmedNudge: { key: string; text: string } | undefined
                 await createSystemPromptHandler(
                     state,
                     logger,
                     config,
                     prompts,
+                    kind === "context"
+                        ? async ({ sessionID, text }) => {
+                              const pending = pendingNudgeNotice.get(sessionID)
+                              if (!pending) return
+                              if (!pending.key.endsWith(`:${text}`)) return
+                              const key = pending.key
+                              if (consumedNudgeNotice.get(sessionID) === key) return
+                              confirmedNudge = { key, text: pending.text }
+                          }
+                        : undefined,
+                    kind === "context",
                 )(
                     {
                         sessionID: event.sessionID,
@@ -340,6 +358,31 @@ export async function setup(ctx: Plugin.Context) {
                     },
                     system,
                 )
+                if (confirmedNudge) {
+                    try {
+                        await ctx.session.synthetic({
+                            sessionID: event.sessionID,
+                            text: `◆ ${confirmedNudge.text}`,
+                            description: confirmedNudge.text,
+                            delivery: "steer",
+                            resume: false,
+                            metadata: { source: "dcp", kind: "reminder" },
+                        })
+                        consumedNudgeNotice.set(event.sessionID, confirmedNudge.key)
+                        pendingNudgeNotice.delete(event.sessionID)
+                    } catch (error) {
+                        logger.warn("Failed to post DCP reminder notice", { error: String(error) })
+                        try {
+                            await emitReminder?.(event.sessionID, confirmedNudge.text)
+                            consumedNudgeNotice.set(event.sessionID, confirmedNudge.key)
+                            pendingNudgeNotice.delete(event.sessionID)
+                        } catch (emitError) {
+                            logger.warn("Failed to emit DCP reminder fallback", {
+                                error: String(emitError),
+                            })
+                        }
+                    }
+                }
                 event.system = system.system.map((text, index) => ({
                     ...event.system[index],
                     type: "text",
@@ -570,10 +613,13 @@ export async function setup(ctx: Plugin.Context) {
         registration.events.emit("panel", { sessionID, page })
     emitNudge = (sessionID, text, warning = false) =>
         registration.events.emit("nudge", { sessionID, text, warning })
+    emitReminder = (sessionID, text) => registration.events.emit("reminder", { sessionID, text })
     return () => {
         sessions.clear()
         limits.clear()
         lastFooter.clear()
-        announcedNudge.clear()
+        emitReminder = null
+        pendingNudgeNotice.clear()
+        consumedNudgeNotice.clear()
     }
 }

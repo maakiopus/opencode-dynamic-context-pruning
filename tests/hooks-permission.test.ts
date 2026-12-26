@@ -179,6 +179,65 @@ test("system prompt handler appends pending nudge to the system prompt", async (
     assert.match(output.system[output.system.length - 1], /Pending nudge/)
 })
 
+test("system prompt handler confirms only the matching nudge was injected", async () => {
+    const state = createSessionState()
+    state.systemPromptNudge = {
+        sessionId: "session-1",
+        text: "<dcp-system-reminder>Context limit</dcp-system-reminder>",
+    }
+    const injected: Array<{ sessionID: string; text: string }> = []
+    const handler = createSystemPromptHandler(
+        state,
+        new Logger(false),
+        buildConfig("allow"),
+        buildPromptStore(),
+        (nudge) => injected.push(nudge),
+    )
+    await handler({ sessionID: "session-other", model: { limit: { context: 200000 } } } as any, {
+        system: ["Base system prompt"],
+    })
+    assert.deepEqual(injected, [])
+
+    state.systemPromptNudge = {
+        sessionId: "session-1",
+        text: "<dcp-system-reminder>Context limit</dcp-system-reminder>",
+    }
+    await handler({ sessionID: "session-1", model: { limit: { context: 200000 } } } as any, {
+        system: ["Base system prompt"],
+    })
+    assert.deepEqual(injected, [
+        {
+            sessionID: "session-1",
+            text: "<dcp-system-reminder>Context limit</dcp-system-reminder>",
+        },
+    ])
+})
+
+test("system prompt handler preserves a pending nudge through compaction", async () => {
+    const state = createSessionState()
+    const nudge = {
+        sessionId: "session-1",
+        text: "<dcp-system-reminder>Context limit</dcp-system-reminder>",
+    }
+    state.systemPromptNudge = nudge
+    const injected: Array<{ sessionID: string; text: string }> = []
+    const handler = createSystemPromptHandler(
+        state,
+        new Logger(false),
+        buildConfig("allow"),
+        buildPromptStore(),
+        (value) => injected.push(value),
+        false,
+    )
+
+    await handler({ sessionID: "session-1", model: { limit: { context: 200000 } } } as any, {
+        system: ["Compaction prompt"],
+    })
+
+    assert.deepEqual(state.systemPromptNudge, nudge)
+    assert.deepEqual(injected, [])
+})
+
 test("system prompt handler only appends a nudge matching the request session", async () => {
     const state = createSessionState()
     state.systemPromptNudge = {

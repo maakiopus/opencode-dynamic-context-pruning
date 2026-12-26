@@ -330,6 +330,16 @@ export async function setup(ctx: Plugin.Context) {
                 return next
             })
         }),
+        client.events.on("reminder", (event) => {
+            const route = ctx.ui.router.current()
+            if (route.type !== "session" || route.sessionID !== event.data.sessionID) return
+            ctx.ui.toast.show({
+                title: "DCP reminder",
+                message: event.data.text,
+                variant: "warning",
+                duration: 6000,
+            })
+        }),
     ]
     const unregisterFooter = ctx.ui.slot({
         append: "prompt.footer.status",
