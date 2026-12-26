@@ -3,7 +3,7 @@ import { tool, type ToolDefinition } from "@opencode-ai/plugin"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { createOpencodeClient } from "@opencode-ai/sdk"
+
 import { getConfig } from "../config"
 import { Logger } from "../logger"
 import { PromptStore } from "../prompts/store"
@@ -41,7 +41,7 @@ import { history, project } from "./messages"
 import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
 import { rpc, type NotifyPayload } from "./rpc"
-import { formatContextFooter, formatNudgeDescription, report } from "./report"
+import { formatContextFooter, report } from "./report"
 
 export { report }
 
@@ -102,10 +102,7 @@ export async function setup(ctx: Plugin.Context) {
         ((sessionID: string, page?: "panel" | "context" | "stats") => Promise<void>) | null = null
     let emitNudge:
         ((sessionID: string, text: string | null, warning?: boolean) => Promise<void>) | null = null
-    let emitReminder: ((sessionID: string, text: string) => Promise<void>) | null = null
     const lastFooter = new Map<string, string>()
-    const pendingNudgeNotice = new Map<string, { key: string; text: string }>()
-    const consumedNudgeNotice = new Map<string, string>()
 
     async function postIgnoredMessage(sessionID: string, text: string) {
         const servicePath = join(
@@ -116,16 +113,40 @@ export async function setup(ctx: Plugin.Context) {
         const raw = await readFile(servicePath, "utf8")
         const service = JSON.parse(raw) as { url?: string; password?: string }
         if (!service.url) throw new Error("OpenCode service URL missing")
-        const headers = service.password
-            ? {
-                  authorization: `Basic ${Buffer.from(`opencode:${service.password}`).toString("base64")}`,
-              }
-            : undefined
-        const client = createOpencodeClient({ baseUrl: service.url, headers })
-        await client.session.prompt({
-            path: { id: sessionID },
-            body: { noReply: true, parts: [{ type: "text", text, ignored: true }] },
-        })
+        const headers: Record<string, string> = { "content-type": "application/json" }
+        if (service.password) {
+            headers.authorization = `Basic ${Buffer.from(`opencode:${service.password}`).toString("base64")}`
+        }
+        // Same-session prompt posts can deadlock when a tool is still running.
+        // Best-effort with timeout so compression never hangs on notification.
+        const controller = new AbortController()
+        const timeout = setTimeout(() => controller.abort(), 3000)
+        try {
+            const url = `${service.url.replace(/\/$/, "")}/session/${encodeURIComponent(sessionID)}/prompt_async`
+            const res = await fetch(url, {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                    noReply: true,
+                    parts: [{ type: "text", text, ignored: true }],
+                }),
+                signal: controller.signal,
+            })
+            if (!res.ok) {
+                const fallback = `${service.url.replace(/\/$/, "")}/session/${encodeURIComponent(sessionID)}/message`
+                await fetch(fallback, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({
+                        noReply: true,
+                        parts: [{ type: "text", text, ignored: true }],
+                    }),
+                    signal: controller.signal,
+                }).catch(() => undefined)
+            }
+        } finally {
+            clearTimeout(timeout)
+        }
     }
 
     const client = {
@@ -314,42 +335,17 @@ export async function setup(ctx: Plugin.Context) {
                         logger.debug("Failed to emit DCP footer event", { error: String(error) })
                     }
                 }
-                const nudgeText = nudgeActive ? nudge!.text : null
-                const anchorIds = new Set([
-                    ...state.nudges.contextLimitAnchors,
-                    ...state.nudges.turnNudgeAnchors,
-                    ...state.nudges.iterationNudgeAnchors,
-                ])
-                const anchorKey = [...anchorIds].sort().join(",")
-                const nudgeKey = nudgeText ? `${kind}:${anchorKey}:${nudgeText}` : null
-                if (!nudgeText || !nudgeKey) {
-                    pendingNudgeNotice.delete(event.sessionID)
-                    consumedNudgeNotice.delete(event.sessionID)
-                } else if (consumedNudgeNotice.get(event.sessionID) !== nudgeKey) {
-                    pendingNudgeNotice.set(event.sessionID, {
-                        key: nudgeKey,
-                        text: formatNudgeDescription(nudgeText),
-                    })
-                }
+                // Nudge is injected into system prompt and surfaced via footer.
+                // Do not post chat reminders — they spam the transcript.
                 applyPendingManualTrigger(state, view.messages, logger)
                 event.messages = view.restore()
                 const system = { system: event.system.map((part) => part.text) }
-                let confirmedNudge: { key: string; text: string } | undefined
                 await createSystemPromptHandler(
                     state,
                     logger,
                     config,
                     prompts,
-                    kind === "context"
-                        ? async ({ sessionID, text }) => {
-                              const pending = pendingNudgeNotice.get(sessionID)
-                              if (!pending) return
-                              if (!pending.key.endsWith(`:${text}`)) return
-                              const key = pending.key
-                              if (consumedNudgeNotice.get(sessionID) === key) return
-                              confirmedNudge = { key, text: pending.text }
-                          }
-                        : undefined,
+                    undefined,
                     kind === "context",
                 )(
                     {
@@ -358,31 +354,6 @@ export async function setup(ctx: Plugin.Context) {
                     },
                     system,
                 )
-                if (confirmedNudge) {
-                    try {
-                        await ctx.session.synthetic({
-                            sessionID: event.sessionID,
-                            text: `◆ ${confirmedNudge.text}`,
-                            description: confirmedNudge.text,
-                            delivery: "steer",
-                            resume: false,
-                            metadata: { source: "dcp", kind: "reminder" },
-                        })
-                        consumedNudgeNotice.set(event.sessionID, confirmedNudge.key)
-                        pendingNudgeNotice.delete(event.sessionID)
-                    } catch (error) {
-                        logger.warn("Failed to post DCP reminder notice", { error: String(error) })
-                        try {
-                            await emitReminder?.(event.sessionID, confirmedNudge.text)
-                            consumedNudgeNotice.set(event.sessionID, confirmedNudge.key)
-                            pendingNudgeNotice.delete(event.sessionID)
-                        } catch (emitError) {
-                            logger.warn("Failed to emit DCP reminder fallback", {
-                                error: String(emitError),
-                            })
-                        }
-                    }
-                }
                 event.system = system.system.map((text, index) => ({
                     ...event.system[index],
                     type: "text",
@@ -517,11 +488,13 @@ export async function setup(ctx: Plugin.Context) {
                             const label = rawArgs
                                 ? `DCP compress triggered manually · ${rawArgs}`
                                 : "DCP compress triggered manually"
+                            // Force steer+resume so manual compress starts immediately
+                            // instead of waiting behind an idle/queued boundary.
                             await ctx.session.synthetic({
                                 sessionID: invocation.sessionID,
                                 text: prompt,
                                 description: label,
-                                delivery: invocation.delivery,
+                                delivery: "steer",
                                 resume: true,
                                 metadata: { source: "dcp", kind: "manual-compress" },
                             })
@@ -613,13 +586,9 @@ export async function setup(ctx: Plugin.Context) {
         registration.events.emit("panel", { sessionID, page })
     emitNudge = (sessionID, text, warning = false) =>
         registration.events.emit("nudge", { sessionID, text, warning })
-    emitReminder = (sessionID, text) => registration.events.emit("reminder", { sessionID, text })
     return () => {
         sessions.clear()
         limits.clear()
         lastFooter.clear()
-        emitReminder = null
-        pendingNudgeNotice.clear()
-        consumedNudgeNotice.clear()
     }
 }
