@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { createSignal, For, type JSX } from "solid-js"
-import type { ScrollBoxRenderable } from "@opentui/core"
+import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
 import type { analyzeContextTokens } from "../commands/context"
 import { formatTokenCount } from "../ui/utils"
@@ -475,6 +475,22 @@ export function DcpSettingsDialog(props: {
     const theme = props.api.theme.current
     const [selected, setSelected] = createSignal(0)
     const rows = () => (typeof props.settings === "function" ? props.settings() : props.settings)
+    const [listHeight, setListHeight] = createSignal(1)
+    const [contentHeight, setContentHeight] = createSignal(1)
+    let list: ScrollBoxRenderable | undefined
+
+    function availableHeight() {
+        return Math.max(
+            6,
+            props.api.renderer.height - Math.floor(props.api.renderer.height / 4) - 9,
+        )
+    }
+
+    function resizeList() {
+        setListHeight(Math.min(contentHeight(), availableHeight()))
+    }
+
+    props.api.renderer.on("resize", resizeList)
 
     function active() {
         return rows()[Math.max(0, Math.min(selected(), rows().length - 1))]
@@ -513,6 +529,14 @@ export function DcpSettingsDialog(props: {
             evt.preventDefault()
             move(1)
         }
+        if (evt.name === "pagedown") {
+            evt.preventDefault()
+            list?.scrollBy(Math.max(1, listHeight() - 2))
+        }
+        if (evt.name === "pageup") {
+            evt.preventDefault()
+            list?.scrollBy(-Math.max(1, listHeight() - 2))
+        }
         if (evt.name === "left") {
             evt.preventDefault()
             toggle(-1)
@@ -550,99 +574,116 @@ export function DcpSettingsDialog(props: {
                     esc
                 </text>
             </box>
-            <box flexDirection="column">
-                <For each={categories()}>
-                    {(group, gi) => (
-                        <box flexDirection="column">
-                            <box paddingTop={gi() === 0 ? 0 : 1}>
-                                <text fg={theme.textMuted}>
-                                    <b>{group.name}</b>
-                                </text>
-                            </box>
-                            <For each={group.items}>
-                                {(item) => {
-                                    const isActive = () => selected() === item.index
-                                    const editable = () =>
-                                        item.row.kind === "toggle" || item.row.kind === "cycle"
-                                    const rawValue = () => {
-                                        if (item.row.kind === "toggle")
-                                            return item.row.value ? "on" : "off"
-                                        if (item.row.kind === "action")
-                                            return item.row.value ?? "Open"
-                                        return item.row.value
-                                    }
-                                    const value = () => {
-                                        if (editable())
-                                            return isActive()
-                                                ? `‹ ${rawValue()} ›`
-                                                : `  ${rawValue()}  `
-                                        if (item.row.kind === "action")
-                                            return isActive()
-                                                ? `${rawValue()} ↵`
-                                                : `  ${rawValue()}  `
-                                        return rawValue()
-                                    }
-                                    const valueColor = () =>
-                                        isActive()
-                                            ? (theme.rowActiveValue ?? theme.primary)
-                                            : theme.textMuted
-                                    return (
-                                        <box
-                                            flexDirection="row"
-                                            onMouseUp={() => {
-                                                setSelected(item.index)
-                                                applyRow(item.row)
-                                            }}
-                                        >
-                                            <text
-                                                width={1}
-                                                flexShrink={0}
-                                                fg={theme.rowBar ?? theme.primary}
-                                            >
-                                                {isActive() ? "┃" : " "}
-                                            </text>
+            <scrollbox
+                height={listHeight()}
+                scrollY
+                scrollbarOptions={{ visible: false }}
+                ref={(renderable: ScrollBoxRenderable) => {
+                    list = renderable
+                    renderable.once("destroyed", () => props.api.renderer.off("resize", resizeList))
+                }}
+            >
+                <box
+                    flexDirection="column"
+                    onSizeChange={function (this: BoxRenderable) {
+                        setContentHeight(this.height)
+                        resizeList()
+                    }}
+                >
+                    <For each={categories()}>
+                        {(group, gi) => (
+                            <box flexDirection="column">
+                                <box paddingTop={gi() === 0 ? 0 : 1}>
+                                    <text fg={theme.textMuted}>
+                                        <b>{group.name}</b>
+                                    </text>
+                                </box>
+                                <For each={group.items}>
+                                    {(item) => {
+                                        const isActive = () => selected() === item.index
+                                        const editable = () =>
+                                            item.row.kind === "toggle" || item.row.kind === "cycle"
+                                        const rawValue = () => {
+                                            if (item.row.kind === "toggle")
+                                                return item.row.value ? "on" : "off"
+                                            if (item.row.kind === "action")
+                                                return item.row.value ?? "Open"
+                                            return item.row.value
+                                        }
+                                        const value = () => {
+                                            if (editable())
+                                                return isActive()
+                                                    ? `‹ ${rawValue()} ›`
+                                                    : `  ${rawValue()}  `
+                                            if (item.row.kind === "action")
+                                                return isActive()
+                                                    ? `${rawValue()} ↵`
+                                                    : `  ${rawValue()}  `
+                                            return rawValue()
+                                        }
+                                        const valueColor = () =>
+                                            isActive()
+                                                ? (theme.rowActiveValue ?? theme.primary)
+                                                : theme.textMuted
+                                        return (
                                             <box
                                                 flexDirection="row"
-                                                flexGrow={1}
-                                                gap={1}
-                                                paddingLeft={1}
-                                                paddingRight={2}
-                                                backgroundColor={
-                                                    isActive()
-                                                        ? (theme.rowActiveBg ??
-                                                          theme.backgroundElement)
-                                                        : undefined
-                                                }
+                                                onMouseUp={() => {
+                                                    setSelected(item.index)
+                                                    applyRow(item.row)
+                                                }}
                                             >
                                                 <text
-                                                    flexGrow={1}
-                                                    fg={
-                                                        isActive()
-                                                            ? (theme.rowActiveText ?? theme.text)
-                                                            : theme.text
-                                                    }
-                                                    overflow="hidden"
-                                                    wrapMode="none"
+                                                    width={1}
+                                                    flexShrink={0}
+                                                    fg={theme.rowBar ?? theme.primary}
                                                 >
-                                                    {item.row.title}
+                                                    {isActive() ? "┃" : " "}
                                                 </text>
                                                 <box
-                                                    flexShrink={0}
-                                                    marginRight={editable() ? -2 : undefined}
+                                                    flexDirection="row"
+                                                    flexGrow={1}
+                                                    gap={1}
+                                                    paddingLeft={1}
+                                                    paddingRight={2}
+                                                    backgroundColor={
+                                                        isActive()
+                                                            ? (theme.rowActiveBg ??
+                                                              theme.backgroundElement)
+                                                            : undefined
+                                                    }
                                                 >
-                                                    <text fg={valueColor()} wrapMode="none">
-                                                        {value()}
+                                                    <text
+                                                        flexGrow={1}
+                                                        fg={
+                                                            isActive()
+                                                                ? (theme.rowActiveText ??
+                                                                  theme.text)
+                                                                : theme.text
+                                                        }
+                                                        overflow="hidden"
+                                                        wrapMode="none"
+                                                    >
+                                                        {item.row.title}
                                                     </text>
+                                                    <box
+                                                        flexShrink={0}
+                                                        marginRight={editable() ? -2 : undefined}
+                                                    >
+                                                        <text fg={valueColor()} wrapMode="none">
+                                                            {value()}
+                                                        </text>
+                                                    </box>
                                                 </box>
                                             </box>
-                                        </box>
-                                    )
-                                }}
-                            </For>
-                        </box>
-                    )}
-                </For>
-            </box>
+                                        )
+                                    }}
+                                </For>
+                            </box>
+                        )}
+                    </For>
+                </box>
+            </scrollbox>
             <box paddingTop={1}>
                 <text fg={theme.detailText ?? theme.textMuted} wrapMode="word">
                     {active()?.description ?? " "}
@@ -650,7 +691,7 @@ export function DcpSettingsDialog(props: {
             </box>
             <box paddingTop={1}>
                 <text fg={theme.detailText ?? theme.textMuted}>
-                    ↑↓ navigate · ←/→ change · enter select
+                    ↑↓ navigate · wheel/page up/down scroll · ←/→ change · enter select
                 </text>
             </box>
         </box>
