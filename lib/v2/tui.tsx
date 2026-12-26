@@ -64,11 +64,11 @@ export async function setup(ctx: Plugin.Context) {
                 void open()
             }
             if (page === "context") {
-                show(() => <ContextDialog api={api} breakdown={data.context} onBack={back} />)
+                showMedium(() => <ContextDialog api={api} breakdown={data.context} onBack={back} />)
                 return
             }
             if (page === "stats") {
-                show(() => <StatsDialog api={api} report={data.stats} onBack={back} />)
+                showMedium(() => <StatsDialog api={api} report={data.stats} onBack={back} />)
                 return
             }
             await openSettings(sessionID)
@@ -96,6 +96,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "manual",
                 title: "Manual mode",
+                description: "Require /dcp-compress to trigger compression manually",
                 category: "Session",
                 kind: "toggle",
                 value: manual(),
@@ -109,6 +110,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "showCompression",
                 title: "Show compression summaries",
+                description: "Show compression summaries in DCP notices",
                 category: "Session",
                 kind: "toggle",
                 value: cfg().showCompression,
@@ -122,6 +124,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "protectUserMessages",
                 title: "Protect user messages",
+                description: "Never compress user prompt messages",
                 category: "Session",
                 kind: "toggle",
                 value: cfg().protectUserMessages,
@@ -135,6 +138,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "turnProtection",
                 title: "Turn protection",
+                description: "Keep recent turns from being compressed",
                 category: "Session",
                 kind: "toggle",
                 value: cfg().turnProtection,
@@ -148,6 +152,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "footerIndicator",
                 title: "Footer indicator",
+                description: "Show context usage in the prompt footer",
                 category: "Session",
                 kind: "toggle",
                 value: cfg().footerIndicator,
@@ -161,6 +166,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "mode",
                 title: "Mode",
+                description: "range spans or message-by-message compression",
                 category: "Compression",
                 kind: "cycle",
                 value: cfg().compressMode,
@@ -177,6 +183,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "min",
                 title: "Min context limit",
+                description: "Token threshold where compression reminders start",
                 category: "Compression",
                 kind: "cycle",
                 value: String(cfg().minContextLimit),
@@ -191,6 +198,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "max",
                 title: "Max context limit",
+                description: "Token threshold for strong compression reminders",
                 category: "Compression",
                 kind: "cycle",
                 value: String(cfg().maxContextLimit),
@@ -205,6 +213,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "nudge",
                 title: "Nudge frequency",
+                description: "Messages between context-limit reminders",
                 category: "Compression",
                 kind: "cycle",
                 value: String(cfg().nudgeFrequency),
@@ -219,6 +228,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "context",
                 title: "Context",
+                description: "Open token usage breakdown for this session",
                 category: "Views",
                 kind: "action",
                 value: "Open",
@@ -227,6 +237,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "statsRow",
                 title: "Stats",
+                description: "Open compression savings for this session",
                 category: "Views",
                 kind: "action",
                 value: "Open",
@@ -235,6 +246,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "savedSession",
                 title: "Saved this session",
+                description: "Tokens saved by compression in this session",
                 category: "Info",
                 kind: "info",
                 value: formatTokenCount(snap.stats.sessionTokens, true),
@@ -242,6 +254,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "savedAllTime",
                 title: "Saved all-time",
+                description: "Tokens saved across all DCP sessions",
                 category: "Info",
                 kind: "info",
                 value: formatTokenCount(snap.stats.allTime.totalTokens, true),
@@ -249,6 +262,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "command",
                 title: "Compression command",
+                description: snap.blockedReason ?? "Use /dcp-compress [focus] to compress now",
                 category: "Info",
                 kind: "info",
                 value: snap.canCompress ? "enabled" : "disabled",

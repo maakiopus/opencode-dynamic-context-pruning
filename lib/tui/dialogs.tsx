@@ -1,10 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 
-import { createSignal, For } from "solid-js"
+import { createSignal, For, type JSX } from "solid-js"
+import type { ScrollBoxRenderable } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
 import type { analyzeContextTokens } from "../commands/context"
 import { formatTokenCount } from "../ui/utils"
-import { formatDuration, formatRatio } from "./format"
+import { formatDuration, formatRatio, pct } from "./format"
 import { ActionRow, Card, DcpFrame, Metric, Progress, PromptRow, StatusPill } from "./ui"
 import type { StatsReport, ViewApi } from "./types"
 
@@ -23,131 +24,256 @@ export function StatusDialog(props: {
     )
 }
 
+function DetailFrame(props: {
+    api: ViewApi
+    title: string
+    onBack: () => void
+    children: JSX.Element
+}) {
+    const theme = props.api.theme.current
+    let scroll: ScrollBoxRenderable | undefined
+    function available() {
+        const height = props.api.renderer.height
+        return Math.max(8, height - Math.floor(height / 4) - 8)
+    }
+    useKeyboard((evt) => {
+        if (evt.name === "backspace" || evt.name === "left") {
+            evt.preventDefault()
+            props.onBack()
+            return
+        }
+        if (evt.name === "up" || (evt.ctrl && evt.name === "p")) {
+            evt.preventDefault()
+            scroll?.scrollBy(-3)
+        }
+        if (evt.name === "down" || (evt.ctrl && evt.name === "n")) {
+            evt.preventDefault()
+            scroll?.scrollBy(3)
+        }
+        if (evt.name === "pageup") {
+            evt.preventDefault()
+            scroll?.scrollBy(-10)
+        }
+        if (evt.name === "pagedown") {
+            evt.preventDefault()
+            scroll?.scrollBy(10)
+        }
+    })
+    return (
+        <box paddingLeft={3} paddingRight={3} paddingTop={1} paddingBottom={1} gap={1}>
+            <box flexDirection="row" justifyContent="space-between">
+                <text fg={theme.text}>{props.title}</text>
+                <text
+                    fg={theme.textMuted}
+                    flexShrink={0}
+                    onMouseUp={() => props.api.ui.dialog.clear()}
+                >
+                    esc
+                </text>
+            </box>
+            <scrollbox
+                height={available()}
+                scrollY
+                scrollbarOptions={{ visible: false }}
+                ref={(r: ScrollBoxRenderable) => {
+                    scroll = r
+                }}
+            >
+                <box flexDirection="column">{props.children}</box>
+            </scrollbox>
+            <box>
+                <text fg={theme.detailText ?? theme.textMuted}>
+                    ↑↓ scroll · ←/backspace back · esc close
+                </text>
+            </box>
+        </box>
+    )
+}
+
+function DetailSection(props: {
+    api: ViewApi
+    title: string
+    first?: boolean
+    children: JSX.Element
+}) {
+    const theme = props.api.theme.current
+    return (
+        <box flexDirection="column">
+            <box paddingTop={props.first ? 0 : 1}>
+                <text fg={theme.textMuted}>
+                    <b>{props.title}</b>
+                </text>
+            </box>
+            {props.children}
+        </box>
+    )
+}
+
+function DetailRow(props: { api: ViewApi; label: string; value: string; hint?: string }) {
+    const theme = props.api.theme.current
+    return (
+        <box flexDirection="row" gap={1}>
+            <text fg={theme.text} overflow="hidden" wrapMode="none">
+                {props.label}
+            </text>
+            <box flexGrow={1} />
+            <text fg={theme.text} wrapMode="none">
+                <b>{props.value}</b>
+            </text>
+            {props.hint ? (
+                <text fg={theme.textMuted} wrapMode="none">
+                    {props.hint}
+                </text>
+            ) : null}
+        </box>
+    )
+}
+
+function DetailProgress(props: { api: ViewApi; label: string; value: number; total: number }) {
+    const theme = props.api.theme.current
+    const width = 48
+    const filled =
+        props.total > 0 ? Math.max(0, Math.round((props.value / props.total) * width)) : 0
+    const empty = Math.max(0, width - filled)
+    return (
+        <box flexDirection="column">
+            <box flexDirection="row" gap={1}>
+                <text fg={theme.text} overflow="hidden" wrapMode="none">
+                    {props.label}
+                </text>
+                <box flexGrow={1} />
+                <text fg={theme.text} wrapMode="none">
+                    <b>{pct(props.value, props.total)}</b>
+                </text>
+                <text fg={theme.textMuted} wrapMode="none">
+                    {`~${formatTokenCount(props.value)} tokens`}
+                </text>
+            </box>
+            <box flexDirection="row">
+                <text fg={theme.primary}>{"█".repeat(filled)}</text>
+                <text fg={theme.borderSubtle}>{"░".repeat(empty)}</text>
+            </box>
+        </box>
+    )
+}
+
 export function ContextDialog(props: {
     api: ViewApi
     breakdown: ReturnType<typeof analyzeContextTokens>
     onBack: () => void
 }) {
-    const theme = props.api.theme.current
     const breakdown = props.breakdown
     const total = Math.max(0, breakdown.total)
     const activePruned = breakdown.prunedToolCount + breakdown.prunedMessageCount
-
     return (
-        <DcpFrame api={props.api} title="Context" eyebrow="DCP" onBack={props.onBack}>
-            <Card theme={theme} title="Current">
-                <Metric
-                    theme={theme}
+        <DetailFrame api={props.api} title="Context" onBack={props.onBack}>
+            <DetailSection api={props.api} title="Current" first>
+                <DetailRow
+                    api={props.api}
                     label="Total in context"
                     value={`~${formatTokenCount(total)}`}
                     hint="tokens"
                 />
-                <Metric
-                    theme={theme}
+                <DetailRow
+                    api={props.api}
                     label="Tools in context"
                     value={`${breakdown.toolsInContextCount}`}
                 />
-                <Metric theme={theme} label="Active pruned targets" value={`${activePruned}`} />
-                <Metric
-                    theme={theme}
+                <DetailRow
+                    api={props.api}
+                    label="Active pruned targets"
+                    value={`${activePruned}`}
+                />
+                <DetailRow
+                    api={props.api}
                     label="Tokens pruned"
                     value={`~${formatTokenCount(breakdown.prunedTokens)}`}
                     hint="tokens"
                 />
-            </Card>
-            <Card theme={theme} title="Breakdown">
-                <Progress
-                    theme={theme}
+            </DetailSection>
+            <DetailSection api={props.api} title="Breakdown">
+                <DetailProgress
+                    api={props.api}
                     label="System"
                     value={breakdown.system}
                     total={total}
-                    color="primary"
-                    detail={`~${formatTokenCount(breakdown.system)} tokens`}
                 />
-                <Progress
-                    theme={theme}
-                    label="User"
-                    value={breakdown.user}
-                    total={total}
-                    color="primary"
-                    detail={`~${formatTokenCount(breakdown.user)} tokens`}
-                />
-                <Progress
-                    theme={theme}
+                <DetailProgress api={props.api} label="User" value={breakdown.user} total={total} />
+                <DetailProgress
+                    api={props.api}
                     label="Assistant"
                     value={breakdown.assistant}
                     total={total}
-                    color="primary"
-                    detail={`~${formatTokenCount(breakdown.assistant)} tokens`}
                 />
-                <Progress
-                    theme={theme}
+                <DetailProgress
+                    api={props.api}
                     label={`Tools (${breakdown.toolsInContextCount})`}
                     value={breakdown.tools}
                     total={total}
-                    color="primary"
-                    detail={`~${formatTokenCount(breakdown.tools)} tokens`}
                 />
-            </Card>
-        </DcpFrame>
+            </DetailSection>
+        </DetailFrame>
     )
 }
 
 export function StatsDialog(props: { api: ViewApi; report: StatsReport; onBack: () => void }) {
-    const theme = props.api.theme.current
     const ratio = formatRatio(props.report.sessionTokens, props.report.sessionSummaryTokens)
     return (
-        <DcpFrame api={props.api} title="Stats" eyebrow="DCP" onBack={props.onBack}>
-            <Card theme={theme} title="Session">
-                <Metric
-                    theme={theme}
+        <DetailFrame api={props.api} title="Stats" onBack={props.onBack}>
+            <DetailSection api={props.api} title="Session" first>
+                <DetailRow
+                    api={props.api}
                     label="Tokens saved"
                     value={`~${formatTokenCount(props.report.sessionTokens)}`}
                     hint="tokens"
                 />
-                <Metric
-                    theme={theme}
+                <DetailRow
+                    api={props.api}
                     label="Summary size"
                     value={`~${formatTokenCount(props.report.sessionSummaryTokens)}`}
                     hint="tokens"
                 />
-                <Metric theme={theme} label="Compression ratio" value={ratio} />
-                <Metric
-                    theme={theme}
+                <DetailRow api={props.api} label="Compression ratio" value={ratio} />
+                <DetailRow
+                    api={props.api}
                     label="Compression time"
                     value={formatDuration(props.report.sessionDurationMs)}
                 />
-                <Metric theme={theme} label="Tools pruned" value={`${props.report.sessionTools}`} />
-                <Metric
-                    theme={theme}
+                <DetailRow
+                    api={props.api}
+                    label="Tools pruned"
+                    value={`${props.report.sessionTools}`}
+                />
+                <DetailRow
+                    api={props.api}
                     label="Messages pruned"
                     value={`${props.report.sessionMessages}`}
                 />
-            </Card>
-            <Card theme={theme} title="All time">
-                <Metric
-                    theme={theme}
+            </DetailSection>
+            <DetailSection api={props.api} title="All time">
+                <DetailRow
+                    api={props.api}
                     label="Tokens saved"
                     value={`~${formatTokenCount(props.report.allTime.totalTokens)}`}
                     hint="tokens"
                 />
-                <Metric
-                    theme={theme}
+                <DetailRow
+                    api={props.api}
                     label="Tools pruned"
                     value={`${props.report.allTime.totalTools}`}
                 />
-                <Metric
-                    theme={theme}
+                <DetailRow
+                    api={props.api}
                     label="Messages pruned"
                     value={`${props.report.allTime.totalMessages}`}
                 />
-                <Metric
-                    theme={theme}
-                    label="Sessions with DCP history"
+                <DetailRow
+                    api={props.api}
+                    label="Sessions"
                     value={`${props.report.allTime.sessionCount}`}
                 />
-            </Card>
-        </DcpFrame>
+            </DetailSection>
+        </DetailFrame>
     )
 }
 
@@ -309,6 +435,7 @@ export type DcpSetting =
           id: string
           title: string
           category: string
+          description?: string
           kind: "toggle"
           value: boolean
           onChange: (value: boolean) => void
@@ -317,6 +444,7 @@ export type DcpSetting =
           id: string
           title: string
           category: string
+          description?: string
           kind: "cycle"
           value: string
           values: readonly string[]
@@ -326,6 +454,7 @@ export type DcpSetting =
           id: string
           title: string
           category: string
+          description?: string
           kind: "action"
           value?: string
           onSelect: () => void
@@ -334,6 +463,7 @@ export type DcpSetting =
           id: string
           title: string
           category: string
+          description?: string
           kind: "info"
           value: string
       }
@@ -512,6 +642,11 @@ export function DcpSettingsDialog(props: {
                         </box>
                     )}
                 </For>
+            </box>
+            <box paddingTop={1}>
+                <text fg={theme.detailText ?? theme.textMuted} wrapMode="word">
+                    {active()?.description ?? " "}
+                </text>
             </box>
             <box paddingTop={1}>
                 <text fg={theme.detailText ?? theme.textMuted}>
