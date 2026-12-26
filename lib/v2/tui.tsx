@@ -152,7 +152,7 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "footerIndicator",
                 title: "Footer indicator",
-                description: "Show context usage in the prompt footer",
+                description: "Warn in the prompt footer while a nudge is active",
                 category: "Session",
                 kind: "toggle",
                 value: cfg().footerIndicator,

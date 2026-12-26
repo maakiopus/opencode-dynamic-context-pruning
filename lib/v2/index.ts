@@ -279,15 +279,17 @@ export async function setup(ctx: Plugin.Context) {
                     kind === "context",
                 )
                 injectMessageIds(state, config, view.messages, priorities)
-                // Keep the prompt footer to a compact context usage metric
-                // ("37% 372K/1M"), highlighted while a compression nudge is active.
+                // The host footer already shows context usage ("251,387 (25%)"),
+                // so DCP only appears there while a compression nudge is active:
+                // a warning-colored metric ("62% 620K/1M") the host cannot show.
                 const nudge = state.systemPromptNudge
                 const nudgeActive = !!nudge && nudge.sessionId === event.sessionID
                 const used = getCurrentTokenUsage(state, view.messages)
-                const footerText = config.footerIndicator
-                    ? formatContextFooter(used, state.modelContextLimit ?? 0)
-                    : null
-                const footerKey = footerText === null ? "" : `${footerText}|${nudgeActive ? 1 : 0}`
+                const footerText =
+                    config.footerIndicator && nudgeActive
+                        ? formatContextFooter(used, state.modelContextLimit ?? 0)
+                        : null
+                const footerKey = footerText === null ? "" : `${footerText}|1`
                 if (lastFooter.get(event.sessionID) !== footerKey) {
                     lastFooter.set(event.sessionID, footerKey)
                     try {
