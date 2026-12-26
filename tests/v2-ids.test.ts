@@ -19,8 +19,12 @@ const { createSessionState, resetSessionState, ensureSessionInitialized } =
 const { assignMessageRefs, formatMessageRef, parseBoundaryId } = await import("../lib/message-ids")
 const { injectMessageIds, buildPriorityMap, prune, stripHallucinations } =
     await import("../lib/messages")
-const { stripHallucinationsFromString, cleanResponsesEvent, cleanResponsesStream } =
-    await import("../lib/messages/utils")
+const {
+    stripHallucinationsFromString,
+    cleanResponsesEvent,
+    cleanResponsesStream,
+    cleanChatCompletionsStream,
+} = await import("../lib/messages/utils")
 const { PromptStore } = await import("../lib/prompts/store")
 const { buildCompressedBlockGuidance } = await import("../lib/prompts/extensions/nudge")
 const { createCompressRangeTool } = await import("../lib/compress/range")
@@ -175,6 +179,88 @@ test("V2 removes echoed tags from the end of a Responses reply", async () => {
         await new Response(cleanResponsesStream(body)).text(),
         `${delta}data: ${done("Hi")}\n\n`,
     )
+})
+
+test("V2 removes echoed tags from the end of a Chat Completions stream", async () => {
+    const chunk = (content: string | undefined, finishReason: string | null = null) =>
+        `data: ${JSON.stringify({
+            id: "chatcmpl-1",
+            object: "chat.completion.chunk",
+            choices: [
+                {
+                    index: 0,
+                    delta: content === undefined ? {} : { content },
+                    finish_reason: finishReason,
+                },
+            ],
+        })}\n\n`
+
+    const reconstruct = (sse: string) =>
+        sse
+            .split("\n")
+            .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+            .map((line) => JSON.parse(line.slice(6)).choices?.[0]?.delta?.content ?? "")
+            .join("")
+
+    // Trailing @184@ and @143@ [high] split across chunks must be stripped.
+    const streamed =
+        chunk("See @7@ ") +
+        chunk("for details.\n\n") +
+        chunk("@18") +
+        chunk("4@\n") +
+        chunk("@143@ [high]") +
+        chunk(undefined, "stop") +
+        "data: [DONE]\n\n"
+    const cleaned = await new Response(
+        cleanChatCompletionsStream(
+            new ReadableStream<Uint8Array>({
+                start(controller) {
+                    const bytes = new TextEncoder().encode(streamed)
+                    controller.enqueue(bytes.slice(0, 75))
+                    controller.enqueue(bytes.slice(75))
+                    controller.close()
+                },
+            }),
+        ),
+    ).text()
+    assert.equal(reconstruct(cleaned), "See @7@ for details.")
+
+    // Echoed reminder block split across chunks at the end must be stripped.
+    const withReminder =
+        chunk("Done.") +
+        chunk("\n\n<dcp-system-rem") +
+        chunk("inder>\nActive blocks: 1 (@b1@)\n</dcp-system-reminder>") +
+        chunk(undefined, "stop") +
+        "data: [DONE]\n\n"
+    const cleanedReminder = await new Response(
+        cleanChatCompletionsStream(
+            new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(new TextEncoder().encode(withReminder))
+                    controller.close()
+                },
+            }),
+        ),
+    ).text()
+    assert.equal(reconstruct(cleanedReminder), "Done.")
+
+    // Non-streaming JSON chat completion response.
+    const nonStream = JSON.stringify({
+        id: "chatcmpl-2",
+        object: "chat.completion",
+        choices: [{ index: 0, message: { role: "assistant", content: "Hi\n\n@184@" } }],
+    })
+    const cleanedJson = await new Response(
+        cleanChatCompletionsStream(
+            new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(new TextEncoder().encode(nonStream))
+                    controller.close()
+                },
+            }),
+        ),
+    ).text()
+    assert.equal(JSON.parse(cleanedJson).choices[0].message.content, "Hi")
 })
 
 test("V2 range compression resolves block IDs and expands nested placeholders", async () => {

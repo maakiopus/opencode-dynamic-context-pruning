@@ -182,6 +182,53 @@ const ECHOED_TAIL_REGEX = new RegExp(
     `(?:<dcp-system-reminder>(?:(?!</dcp-system-reminder>)[\\s\\S])*</dcp-system-reminder>|${COMPACT_TAG_REGEX.source})$`,
     "i",
 )
+const PARTIAL_COMPACT_TAG_TAIL_REGEX =
+    /@(?:[1-9]\d*|b(?:[1-9]\d*|l(?:o(?:c(?:k(?:e(?:d)?)?)?)?)?)?)?(?:@(?:[ \t]+(?:\[(?:l(?:ow?)?|m(?:edium?)?|h(?:igh?)?)?\]?)?)?)?$/i
+const PARTIAL_REMINDER_OPEN_TAIL_REGEX =
+    /<(?:d(?:c(?:p(?:-s(?:y(?:s(?:t(?:e(?:m(?:-r(?:e(?:m(?:i(?:n(?:d(?:e(?:r)?)?)?)?)?)?)?)?)?)?)?)?)?)?)?)?)?$/i
+const UNCLOSED_REMINDER_TAIL_REGEX = /<dcp-system-reminder\b[^>]*>[\s\S]*$/i
+const MAX_REMINDER_BUFFER_CHARS = 4096
+
+function cleanEchoedTail(text: string): string {
+    const trimmed = text.trimEnd()
+    if (!ECHOED_TAIL_REGEX.test(trimmed)) return text
+    let cleaned = trimmed
+    while (ECHOED_TAIL_REGEX.test(cleaned)) {
+        cleaned = cleaned.replace(ECHOED_TAIL_REGEX, "").trimEnd()
+    }
+    return cleaned
+}
+
+function safeChatFlushEnd(tail: string): number {
+    let end = tail.length
+    while (true) {
+        while (end > 0 && /\s/.test(tail[end - 1]!)) end--
+        const slice = tail.slice(0, end)
+        const match = ECHOED_TAIL_REGEX.exec(slice)
+        if (!match) break
+        end = match.index
+    }
+    const slice = tail.slice(0, end)
+    const partialCompact = PARTIAL_COMPACT_TAG_TAIL_REGEX.exec(slice)
+    if (partialCompact) {
+        end = partialCompact.index
+        while (end > 0 && /\s/.test(tail[end - 1]!)) end--
+        return end
+    }
+    const partialOpen = PARTIAL_REMINDER_OPEN_TAIL_REGEX.exec(slice)
+    if (partialOpen) {
+        end = partialOpen.index
+        while (end > 0 && /\s/.test(tail[end - 1]!)) end--
+        return end
+    }
+    const unclosed = UNCLOSED_REMINDER_TAIL_REGEX.exec(slice)
+    if (unclosed && slice.length - unclosed.index <= MAX_REMINDER_BUFFER_CHARS) {
+        end = unclosed.index
+        while (end > 0 && /\s/.test(tail[end - 1]!)) end--
+        return end
+    }
+    return end
+}
 
 // OpenCode stores the text of a Responses message from its final event, replacing the
 // streamed deltas, so cleaning that one event cleans the reply.
@@ -193,10 +240,9 @@ export function cleanResponsesEvent(json: string) {
     let last
     for (const part of event.item.content) if (part.type === "output_text") last = part
     if (typeof last?.text !== "string") return json
-    let text = last.text.trimEnd()
-    if (!ECHOED_TAIL_REGEX.test(text)) return json
-    while (ECHOED_TAIL_REGEX.test(text)) text = text.replace(ECHOED_TAIL_REGEX, "").trimEnd()
-    last.text = text
+    const cleaned = cleanEchoedTail(last.text)
+    if (cleaned === last.text) return json
+    last.text = cleaned
     return JSON.stringify(event)
 }
 
@@ -220,6 +266,118 @@ export function cleanResponsesStream(body: ReadableStream<Uint8Array>) {
             },
             flush(controller) {
                 controller.enqueue(encoder.encode(pending + decoder.decode()))
+            },
+        }),
+    )
+}
+
+function flushChatTail(
+    tail: string,
+    template: Record<string, any> | null,
+    choiceIndex: number,
+): string {
+    const flushed = cleanEchoedTail(tail)
+    if (!flushed) return ""
+    const chunk = template
+        ? {
+              ...template,
+              choices: [{ index: choiceIndex, delta: { content: flushed }, finish_reason: null }],
+          }
+        : {
+              id: "dcp-flush",
+              object: "chat.completion.chunk",
+              created: 0,
+              model: "",
+              choices: [{ index: choiceIndex, delta: { content: flushed }, finish_reason: null }],
+          }
+    return `data: ${JSON.stringify(chunk)}\n\n`
+}
+
+function cleanChatCompletionsJson(raw: string): string {
+    try {
+        const data = JSON.parse(raw)
+        const content = data?.choices?.[0]?.message?.content
+        if (typeof content !== "string") return raw
+        const cleaned = cleanEchoedTail(content)
+        if (cleaned === content) return raw
+        data.choices[0].message.content = cleaned
+        return JSON.stringify(data)
+    } catch {
+        return raw
+    }
+}
+
+export function cleanChatCompletionsStream(body: ReadableStream<Uint8Array>) {
+    const decoder = new TextDecoder()
+    const encoder = new TextEncoder()
+    let pending = ""
+    let tail = ""
+    let template: Record<string, any> | null = null
+    let choiceIndex = 0
+    let sawSse = false
+
+    const processLine = (line: string): string => {
+        if (!line.startsWith("data: ")) return line + "\n"
+        sawSse = true
+        const payload = line.slice(6)
+        if (payload.trim() === "[DONE]") {
+            const flushed = tail ? flushChatTail(tail, template, choiceIndex) : ""
+            tail = ""
+            return `${flushed}${line}\n`
+        }
+        let event: any
+        try {
+            event = JSON.parse(payload)
+        } catch {
+            return line + "\n"
+        }
+        const choice = event?.choices?.[0]
+        if (!choice) return line + "\n"
+        template = event
+        choiceIndex = typeof choice.index === "number" ? choice.index : 0
+
+        if (typeof choice.delta?.content === "string") {
+            tail += choice.delta.content
+            if (choice.finish_reason != null) {
+                choice.delta.content = cleanEchoedTail(tail)
+                tail = ""
+            } else {
+                const flushEnd = safeChatFlushEnd(tail)
+                choice.delta.content = tail.slice(0, flushEnd)
+                tail = tail.slice(flushEnd)
+            }
+            return `data: ${JSON.stringify(event)}\n`
+        }
+
+        if (choice.finish_reason != null && tail) {
+            const flushed = flushChatTail(tail, template, choiceIndex)
+            tail = ""
+            return `${flushed}${line}\n`
+        }
+        return line + "\n"
+    }
+
+    return body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, controller) {
+                const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n")
+                pending = lines.pop()!
+                let out = ""
+                for (const line of lines) out += processLine(line)
+                if (out) controller.enqueue(encoder.encode(out))
+            },
+            flush(controller) {
+                const rest = pending + decoder.decode()
+                if (!sawSse && rest.trim().startsWith("{")) {
+                    controller.enqueue(encoder.encode(cleanChatCompletionsJson(rest)))
+                    return
+                }
+                let out = rest ? processLine(rest) : ""
+                if (tail) {
+                    out += flushChatTail(tail, template, choiceIndex)
+                    tail = ""
+                }
+                if (out) controller.enqueue(encoder.encode(out))
             },
         }),
     )
