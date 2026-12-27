@@ -19,7 +19,7 @@ import {
     type SessionState,
 } from "../state"
 import { assignMessageRefs } from "../message-ids"
-import { applyPendingManualTrigger } from "../commands/manual"
+import { applyPendingManualTrigger, buildAutoTriggerPrompt } from "../commands/manual"
 import {
     buildPriorityMap,
     buildToolIdList,
@@ -41,9 +41,33 @@ import { history, project } from "./messages"
 import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
 import { rpc, type NotifyPayload } from "./rpc"
-import { formatContextFooter, report } from "./report"
+import { formatContextFooter, formatNudgeDescription, report } from "./report"
 
 export { report }
+
+// Stable markers that identify which nudge kinds are present in the combined
+// system-prompt nudge text. The full text stays model-facing; these kinds only
+// drive transcript-reminder dedupe, so they must not depend on volatile
+// guidance that changes between requests.
+const NUDGE_KIND_MARKERS: ReadonlyArray<readonly [string, string]> = [
+    ["context", "MAX CONTEXT LIMIT REACHED"],
+    ["turn", "Evaluate the conversation for compressible ranges"],
+    ["iteration", "iterating for a while"],
+]
+
+function detectNudgeKinds(text: string): Set<string> {
+    const kinds = new Set<string>()
+    for (const [kind, marker] of NUDGE_KIND_MARKERS) {
+        if (text.includes(marker)) kinds.add(kind)
+    }
+    return kinds
+}
+
+// Re-post the transcript reminder after this many requests with the same nudge
+// still active, and force a manual-style compress trigger after this many, so a
+// model that ignores nudges cannot run to the context ceiling.
+const NUDGE_REPOST_AFTER_REQUESTS = 5
+const NUDGE_FORCE_AFTER_REQUESTS = 10
 
 export async function setup(ctx: Plugin.Context) {
     const warnings = {
@@ -103,6 +127,14 @@ export async function setup(ctx: Plugin.Context) {
     let emitNudge:
         ((sessionID: string, text: string | null, warning?: boolean) => Promise<void>) | null = null
     const lastFooter = new Map<string, string>()
+    // Nudge episodes: one transcript reminder per nudge kind per episode. An
+    // episode ends when the nudge goes inactive (compression clears anchors or
+    // usage drops), so a new episode re-posts. Counters also drive the over-max
+    // safety net that force-triggers compression for models that ignore nudges.
+    const nudgeEpisodes = new Map<
+        string,
+        { postedKinds: Set<string>; requestsSincePost: number; totalRequests: number }
+    >()
 
     async function postIgnoredMessage(sessionID: string, text: string) {
         const servicePath = join(
@@ -283,7 +315,12 @@ export async function setup(ctx: Plugin.Context) {
                     return
                 }
                 if (state.compressPermission === "deny") delete event.tools?.compress
-                state.modelContextLimit = limits.get(`${event.model.providerID}/${event.model.id}`)
+                // A catalog miss must not erase a previously cached limit: percentage
+                // thresholds silently disable themselves when it becomes undefined.
+                const catalogLimit = limits.get(`${event.model.providerID}/${event.model.id}`)
+                if (catalogLimit !== undefined) {
+                    state.modelContextLimit = catalogLimit
+                }
                 state.systemPromptTokens = countTokens(
                     event.system.map((part) => part.text).join("\n"),
                 )
@@ -337,17 +374,20 @@ export async function setup(ctx: Plugin.Context) {
                         logger.debug("Failed to emit DCP footer event", { error: String(error) })
                     }
                 }
-                // Nudge is injected into system prompt and surfaced via footer.
-                // Do not post chat reminders — they spam the transcript.
                 applyPendingManualTrigger(state, view.messages, logger)
                 event.messages = view.restore()
                 const system = { system: event.system.map((part) => part.text) }
+                let confirmedNudge = false
                 await createSystemPromptHandler(
                     state,
                     logger,
                     config,
                     prompts,
-                    undefined,
+                    kind === "context"
+                        ? () => {
+                              confirmedNudge = true
+                          }
+                        : undefined,
                     kind === "context",
                 )(
                     {
@@ -356,6 +396,76 @@ export async function setup(ctx: Plugin.Context) {
                     },
                     system,
                 )
+                // Transcript reminder: post one line per nudge kind per episode,
+                // only after the nudge is confirmed injected into the request. An
+                // episode ends when the nudge goes inactive (compression clears
+                // anchors or usage drops), so repeated reminders stay bounded.
+                if (kind === "context") {
+                    if (!nudgeActive || !nudge) {
+                        nudgeEpisodes.delete(event.sessionID)
+                    } else if (confirmedNudge) {
+                        const activeKinds = detectNudgeKinds(nudge.text)
+                        let episode = nudgeEpisodes.get(event.sessionID)
+                        if (!episode) {
+                            episode = {
+                                postedKinds: new Set(),
+                                requestsSincePost: 0,
+                                totalRequests: 0,
+                            }
+                            nudgeEpisodes.set(event.sessionID, episode)
+                        }
+                        episode.totalRequests += 1
+                        episode.requestsSincePost += 1
+                        const hasNewKind = [...activeKinds].some((k) => !episode.postedKinds.has(k))
+                        if (
+                            hasNewKind ||
+                            episode.requestsSincePost >= NUDGE_REPOST_AFTER_REQUESTS
+                        ) {
+                            episode.postedKinds = activeKinds
+                            episode.requestsSincePost = 0
+                            try {
+                                await ctx.session.synthetic({
+                                    sessionID: event.sessionID,
+                                    text: nudge.text,
+                                    description: formatNudgeDescription(nudge.text),
+                                    delivery: "steer",
+                                    resume: false,
+                                    metadata: { source: "dcp", kind: "reminder" },
+                                })
+                                logger.debug("Posted DCP transcript nudge", {
+                                    sessionID: event.sessionID,
+                                    kinds: [...activeKinds],
+                                })
+                            } catch (error) {
+                                logger.warn("Failed to post DCP transcript nudge", {
+                                    error: error instanceof Error ? error.message : String(error),
+                                })
+                            }
+                        }
+                        // Safety net: an over-max episode that persists without a
+                        // compress means the model keeps ignoring the nudge. Force a
+                        // manual-style trigger onto the next request. Episodes only
+                        // form when manualMode is off, so compress is never blocked
+                        // here and no compress-pending state is needed.
+                        const overMax = activeKinds.has("context")
+                        if (
+                            overMax &&
+                            episode.totalRequests >= NUDGE_FORCE_AFTER_REQUESTS &&
+                            !state.pendingManualTrigger
+                        ) {
+                            state.pendingManualTrigger = {
+                                sessionId: event.sessionID,
+                                prompt: buildAutoTriggerPrompt(state, config),
+                            }
+                            logger.info("DCP auto-triggered compress after repeated nudges", {
+                                sessionID: event.sessionID,
+                                requests: episode.totalRequests,
+                            })
+                            episode.totalRequests = 0
+                            episode.requestsSincePost = 0
+                        }
+                    }
+                }
                 event.system = system.system.map((text, index) => ({
                     ...event.system[index],
                     type: "text",
@@ -592,5 +702,6 @@ export async function setup(ctx: Plugin.Context) {
         sessions.clear()
         limits.clear()
         lastFooter.clear()
+        nudgeEpisodes.clear()
     }
 }

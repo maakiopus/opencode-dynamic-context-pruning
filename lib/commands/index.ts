@@ -3,6 +3,7 @@ export { handleDecompressCommand } from "./decompress"
 export { handleHelpCommand } from "./help"
 export {
     applyPendingManualTrigger,
+    buildAutoTriggerPrompt,
     handleManualToggleCommand,
     handleManualTriggerCommand,
 } from "./manual"
