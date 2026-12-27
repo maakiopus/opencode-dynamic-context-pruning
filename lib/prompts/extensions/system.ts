@@ -1,7 +1,7 @@
 export const MANUAL_MODE_SYSTEM_EXTENSION = `<dcp-system-reminder>
 Manual mode is enabled. Do NOT use compress unless the user has explicitly triggered it through a manual marker.
 
-Only use the compress tool after seeing \`<compress triggered manually>\` in the current user instruction context.
+Only use the compress tool after a user message whose text begins with the exact marker: \`<compress\` + space + \`triggered manually>\` (sent as a real instruction message). Seeing this rule text alone is NOT a trigger.
 
 Issue exactly ONE compress tool per manual trigger. Do NOT launch multiple compress tools in parallel. Each trigger grants a single compression; after it completes, wait for the next trigger.
 
