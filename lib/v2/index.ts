@@ -113,40 +113,42 @@ export async function setup(ctx: Plugin.Context) {
         const raw = await readFile(servicePath, "utf8")
         const service = JSON.parse(raw) as { url?: string; password?: string }
         if (!service.url) throw new Error("OpenCode service URL missing")
+        const baseUrl = service.url.replace(/\/$/, "")
+        const parsed = new URL(baseUrl)
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            throw new Error(`Unsupported OpenCode service URL protocol: ${parsed.protocol}`)
+        }
         const headers: Record<string, string> = { "content-type": "application/json" }
         if (service.password) {
             headers.authorization = `Basic ${Buffer.from(`opencode:${service.password}`).toString("base64")}`
         }
+        const body = JSON.stringify({
+            noReply: true,
+            parts: [{ type: "text", text, ignored: true }],
+        })
+        const encodedID = encodeURIComponent(sessionID)
         // Same-session prompt posts can deadlock when a tool is still running.
-        // Best-effort with timeout so compression never hangs on notification.
-        const controller = new AbortController()
-        const timeout = setTimeout(() => controller.abort(), 3000)
-        try {
-            const url = `${service.url.replace(/\/$/, "")}/session/${encodeURIComponent(sessionID)}/prompt_async`
-            const res = await fetch(url, {
-                method: "POST",
-                headers,
-                body: JSON.stringify({
-                    noReply: true,
-                    parts: [{ type: "text", text, ignored: true }],
-                }),
-                signal: controller.signal,
-            })
-            if (!res.ok) {
-                const fallback = `${service.url.replace(/\/$/, "")}/session/${encodeURIComponent(sessionID)}/message`
-                await fetch(fallback, {
-                    method: "POST",
-                    headers,
-                    body: JSON.stringify({
-                        noReply: true,
-                        parts: [{ type: "text", text, ignored: true }],
-                    }),
-                    signal: controller.signal,
-                }).catch(() => undefined)
-            }
-        } finally {
-            clearTimeout(timeout)
+        // Prefer prompt_async with an independent timeout so notify() can fall back on error.
+        const res = await fetch(`${baseUrl}/session/${encodedID}/prompt_async`, {
+            method: "POST",
+            headers,
+            body,
+            signal: AbortSignal.timeout(3000),
+        })
+        await res.body?.cancel().catch(() => undefined)
+        if (res.ok) return
+        if (res.status !== 404) {
+            throw new Error(`prompt_async failed with HTTP ${res.status}`)
         }
+        const fallback = await fetch(`${baseUrl}/session/${encodedID}/message`, {
+            method: "POST",
+            headers,
+            body,
+            signal: AbortSignal.timeout(3000),
+        })
+        await fallback.body?.cancel().catch(() => undefined)
+        if (fallback.ok) return
+        throw new Error(`message fallback failed with HTTP ${fallback.status}`)
     }
 
     const client = {
