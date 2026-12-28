@@ -804,10 +804,14 @@ export async function setup(ctx: Plugin.Context) {
                     providerId !== undefined && modelId !== undefined
                         ? `${providerId}/${modelId}`
                         : null
+                const modelMinContextLimit =
+                    modelKey !== null ? config.compress.modelMinLimits?.[modelKey] : undefined
+                const modelMaxContextLimit =
+                    modelKey !== null ? config.compress.modelMaxLimits?.[modelKey] : undefined
                 return {
                     manualMode: !!state.manualMode,
                     canCompress: !subagentBlocked && !permissionBlocked,
-                    blockedReason,
+                    ...(blockedReason !== undefined ? { blockedReason } : {}),
                     context: analyzeContextTokens(state, messages),
                     stats: await buildStatsReport(state, logger),
                     settings: {
@@ -820,14 +824,8 @@ export async function setup(ctx: Plugin.Context) {
                         maxContextLimit: config.compress.maxContextLimit,
                         nudgeFrequency: config.compress.nudgeFrequency,
                         modelKey,
-                        modelMinContextLimit:
-                            modelKey !== null
-                                ? config.compress.modelMinLimits?.[modelKey]
-                                : undefined,
-                        modelMaxContextLimit:
-                            modelKey !== null
-                                ? config.compress.modelMaxLimits?.[modelKey]
-                                : undefined,
+                        ...(modelMinContextLimit !== undefined ? { modelMinContextLimit } : {}),
+                        ...(modelMaxContextLimit !== undefined ? { modelMaxContextLimit } : {}),
                     },
                 }
             }),
