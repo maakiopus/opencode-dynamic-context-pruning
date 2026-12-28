@@ -418,6 +418,7 @@ export function cleanChatCompletionsStream(body: ReadableStream<Uint8Array>) {
 
 export const stripHallucinations = (messages: WithParts[], format: IdFormat = "xml"): void => {
     for (const message of messages) {
+        if (message.info.role !== "assistant") continue
         for (const part of message.parts) {
             if (part.type === "text" && typeof part.text === "string") {
                 part.text = stripHallucinationsFromString(part.text, format)

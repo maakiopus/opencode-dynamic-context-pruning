@@ -150,6 +150,18 @@ test("V2 cleans echoed IDs and priorities before injecting correct protected/mes
     )
 })
 
+test("stripHallucinations preserves <dcp-system-reminder> in user/synthetic messages", () => {
+    const state = createSessionState("compact")
+    const raw = messages("ses_nudge_preserve")
+    const nudge =
+        "<dcp-system-reminder>\nEvaluate the conversation for compressible ranges.\n</dcp-system-reminder>"
+    raw[0]!.parts = [{ type: "text", text: nudge }] as WithParts["parts"]
+    raw[1]!.parts = [{ type: "text", text: `Done.\n${nudge}` }] as WithParts["parts"]
+    stripHallucinations(raw, state.idFormat)
+    assert.equal((raw[0]!.parts[0] as any).text, nudge)
+    assert.equal((raw[1]!.parts[0] as any).text, "Done.\n")
+})
+
 test("V2 removes echoed tags from the end of a Responses reply", async () => {
     const done = (text: string) =>
         JSON.stringify({
