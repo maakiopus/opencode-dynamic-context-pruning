@@ -147,7 +147,9 @@ Each level overrides the previous, so project settings take priority over global
         // "modelMinLimits": {
         //     "provider/model": "25%"
         // },
-        // How often the context-limit nudge fires (1 = every fetch, 5 = every 5th)
+        // Messages DCP waits between re-adding a context-limit compression
+        // anchor while over maxContextLimit. Lower = the compress nudge
+        // re-fires sooner.
         "nudgeFrequency": 5,
         // Start adding compression reminders after this many
         // messages have happened since the last user message

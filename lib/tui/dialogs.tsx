@@ -349,7 +349,7 @@ export function PanelDialog(props: {
                     theme={theme}
                     label="Nudge frequency"
                     value={`${settings.nudgeFrequency}`}
-                    hint="msgs"
+                    hint="message interval"
                 />
                 <ToggleRow
                     api={props.api}
