@@ -481,7 +481,6 @@ export function DcpSettingsDialog(props: {
     const theme = props.api.theme.current
     const [selected, setSelected] = createSignal(0)
     const rows = () => (typeof props.settings === "function" ? props.settings() : props.settings)
-    const [contentHeight, setContentHeight] = createSignal(1)
     const [descHeight, setDescHeight] = createSignal(2)
     let list: ScrollBoxRenderable | undefined
 
@@ -611,18 +610,13 @@ export function DcpSettingsDialog(props: {
             <scrollbox
                 flexGrow={1}
                 scrollY
-                scrollbarOptions={{ visible: contentHeight() > viewportHeight() }}
+                scrollbarOptions={{ visible: false }}
                 ref={(renderable: ScrollBoxRenderable) => {
                     list = renderable
                     renderable.once("destroyed", () => props.api.renderer.off("resize", resizeList))
                 }}
             >
-                <box
-                    flexDirection="column"
-                    onSizeChange={function (this: BoxRenderable) {
-                        setContentHeight(this.height)
-                    }}
-                >
+                <box flexDirection="column">
                     <For each={categories()}>
                         {(group, gi) => (
                             <box flexDirection="column">
