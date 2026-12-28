@@ -37,6 +37,8 @@ export interface CompressConfig {
     protectedTools: string[]
     protectTags: boolean
     protectUserMessages: boolean
+    selfCompress: boolean
+    selfCompressTailTokens: number
 }
 
 export interface Commands {
@@ -138,6 +140,8 @@ export const VALID_CONFIG_KEYS = new Set([
     "compress.protectedTools",
     "compress.protectTags",
     "compress.protectUserMessages",
+    "compress.selfCompress",
+    "compress.selfCompressTailTokens",
     "strategies",
     "strategies.deduplication",
     "strategies.deduplication.enabled",
@@ -391,6 +395,36 @@ export function validateConfigTypes(config: Record<string, any>): ValidationErro
                     key: "compress.summaryBuffer",
                     expected: "boolean",
                     actual: typeof compress.summaryBuffer,
+                })
+            }
+
+            if (compress.selfCompress !== undefined && typeof compress.selfCompress !== "boolean") {
+                errors.push({
+                    key: "compress.selfCompress",
+                    expected: "boolean",
+                    actual: typeof compress.selfCompress,
+                })
+            }
+
+            if (
+                compress.selfCompressTailTokens !== undefined &&
+                typeof compress.selfCompressTailTokens !== "number"
+            ) {
+                errors.push({
+                    key: "compress.selfCompressTailTokens",
+                    expected: "number",
+                    actual: typeof compress.selfCompressTailTokens,
+                })
+            }
+
+            if (
+                typeof compress.selfCompressTailTokens === "number" &&
+                compress.selfCompressTailTokens < 1
+            ) {
+                errors.push({
+                    key: "compress.selfCompressTailTokens",
+                    expected: "positive number (>= 1)",
+                    actual: `${compress.selfCompressTailTokens} (keeps no tail; compresses all older context)`,
                 })
             }
 
@@ -710,6 +744,8 @@ const defaultConfig: PluginConfig = {
         protectedTools: [...COMPRESS_DEFAULT_PROTECTED_TOOLS],
         protectTags: false,
         protectUserMessages: false,
+        selfCompress: true,
+        selfCompressTailTokens: 50000,
     },
     strategies: {
         deduplication: {
@@ -876,6 +912,8 @@ function mergeCompress(
         protectedTools: [...new Set([...base.protectedTools, ...(override.protectedTools ?? [])])],
         protectTags: override.protectTags ?? base.protectTags,
         protectUserMessages: override.protectUserMessages ?? base.protectUserMessages,
+        selfCompress: override.selfCompress ?? base.selfCompress,
+        selfCompressTailTokens: override.selfCompressTailTokens ?? base.selfCompressTailTokens,
     }
 }
 

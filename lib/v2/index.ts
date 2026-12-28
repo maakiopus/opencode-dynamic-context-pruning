@@ -43,6 +43,7 @@ import { buildStatsReport } from "../commands/stats"
 import { rpc, type NotifyPayload } from "./rpc"
 import { formatContextFooter, formatNudgeDescription, report } from "./report"
 import { isOverDangerContext, shouldAutoForce } from "./danger"
+import { estimateIncomingContextTokens, selfCompressOverLimit } from "../compress/self"
 
 export { report }
 
@@ -51,6 +52,11 @@ export { report }
 // ignores nudges cannot run to the context ceiling.
 const NUDGE_REPOST_AFTER_REQUESTS = 5
 const NUDGE_FORCE_AFTER_REQUESTS = 10
+
+// Self-compression is the over-limit escape. Re-run at most this often while a
+// session stays over the model limit, so an under-reduction cannot hammer the
+// model with summarization calls on every request.
+const SELF_COMPRESS_COOLDOWN_MS = 15_000
 
 export async function setup(ctx: Plugin.Context) {
     const warnings = {
@@ -122,6 +128,9 @@ export async function setup(ctx: Plugin.Context) {
         string,
         { postedKinds: Set<string>; requestsSincePost: number; totalRequests: number }
     >()
+    // Last self-compression timestamp per session, so an over-limit session is
+    // not re-summarized on every request while it stays above the model limit.
+    const selfCompressLastRun = new Map<string, number>()
 
     async function postIgnoredMessage(sessionID: string, text: string) {
         const servicePath = join(
@@ -329,6 +338,57 @@ export async function setup(ctx: Plugin.Context) {
                 syncCompressionBlocks(state, logger, messages)
                 syncToolCache(state, config, logger, view.messages)
                 buildToolIdList(state, view.messages)
+                // Over the model's hard ceiling the provider rejects the request
+                // before the model can answer, so the model-driven compress tool
+                // never runs. Escape by self-summarizing the older context into
+                // blocks while keeping the recent tail verbatim. Runs before
+                // prune() so the new blocks apply to this request. The trigger uses
+                // the estimated incoming request (previous context + the new user
+                // message), not the frozen previous-request proxy, so a rejected
+                // request still fires self-compression instead of stalling.
+                if (
+                    kind === "context" &&
+                    config.compress.selfCompress &&
+                    state.modelContextLimit !== undefined &&
+                    estimateIncomingContextTokens(state, view.messages) > state.modelContextLimit
+                ) {
+                    const lastRun = selfCompressLastRun.get(event.sessionID) ?? 0
+                    if (Date.now() - lastRun >= SELF_COMPRESS_COOLDOWN_MS) {
+                        selfCompressLastRun.set(event.sessionID, Date.now())
+                        try {
+                            const result = await selfCompressOverLimit({
+                                state,
+                                logger,
+                                messages: view.messages,
+                                tailTokens: config.compress.selfCompressTailTokens,
+                                mode: config.compress.mode,
+                                generateText: async (prompt) => {
+                                    const { text } = await ctx.generate.text({
+                                        prompt,
+                                        model: {
+                                            providerID: event.model.providerID,
+                                            id: event.model.id,
+                                        },
+                                    })
+                                    return text
+                                },
+                            })
+                            if (result.blocksCreated > 0) {
+                                await saveSessionState(state, logger)
+                                logger.info("DCP self-compressed over-limit context", {
+                                    sessionID: event.sessionID,
+                                    blocks: result.blocksCreated,
+                                    tokens: result.compressedTokens,
+                                })
+                            }
+                        } catch (error) {
+                            logger.warn("DCP self-compression failed", {
+                                sessionID: event.sessionID,
+                                error: error instanceof Error ? error.message : String(error),
+                            })
+                        }
+                    }
+                }
                 prune(state, logger, config, view.messages, view.summaryBase)
                 await injectExtendedSubAgentResults(
                     client,
@@ -720,5 +780,6 @@ export async function setup(ctx: Plugin.Context) {
         lastFooter.clear()
         nudgeEpisodes.clear()
         modelLimitKeys.clear()
+        selfCompressLastRun.clear()
     }
 }
