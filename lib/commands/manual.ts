@@ -46,8 +46,9 @@ function getTriggerPrompt(
     return sections.join("\n\n")
 }
 
-// Safety-net trigger for models that ignore context-limit nudges: rides the next
-// user message like /dcp-compress, but states why compression is being forced.
+// Safety-net trigger for models that ignore context-limit nudges: posted as its
+// own synthetic steer message (like /dcp-compress), so it never overwrites a real
+// user message, and states why compression is being forced.
 export function buildAutoTriggerPrompt(state: SessionState, config: PluginConfig): string {
     const compressedBlockGuidance =
         config.compress.mode === "message" ? "" : buildCompressedBlockGuidance(state)

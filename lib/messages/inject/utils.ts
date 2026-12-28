@@ -273,6 +273,7 @@ export function applyAnchoredNudges(
         config.compress.mode === "message"
             ? buildMessagePriorityGuidance(compressionPriorities, state.idFormat)
             : buildCompressedBlockGuidance(state)
+    const candidateKinds = ["context", "turn", "iteration"] as const
     const candidates = [
         buildAnchoredNudge(
             state.nudges.contextLimitAnchors,
@@ -289,9 +290,12 @@ export function applyAnchoredNudges(
         ),
     ]
     const nudges: string[] = []
-    for (const candidate of candidates) {
-        if (candidate) appendNudgeText(nudges, candidate)
-    }
+    const kinds: string[] = []
+    candidates.forEach((candidate, index) => {
+        if (!candidate) return
+        appendNudgeText(nudges, candidate)
+        kinds.push(candidateKinds[index])
+    })
     state.systemPromptNudge =
-        nudges.length > 0 ? { sessionId: state.sessionId, text: nudges.join("\n\n") } : null
+        nudges.length > 0 ? { sessionId: state.sessionId, text: nudges.join("\n\n"), kinds } : null
 }

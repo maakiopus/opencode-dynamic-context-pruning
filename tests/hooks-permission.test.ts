@@ -158,6 +158,7 @@ test("system prompt handler appends pending nudge to the system prompt", async (
     state.systemPromptNudge = {
         sessionId: "session-1",
         text: "<dcp-system-reminder>Pending nudge</dcp-system-reminder>",
+        kinds: [],
     }
     const handler = createSystemPromptHandler(
         state,
@@ -184,6 +185,7 @@ test("system prompt handler confirms only the matching nudge was injected", asyn
     state.systemPromptNudge = {
         sessionId: "session-1",
         text: "<dcp-system-reminder>Context limit</dcp-system-reminder>",
+        kinds: [],
     }
     const injected: Array<{ sessionID: string; text: string }> = []
     const handler = createSystemPromptHandler(
@@ -201,6 +203,7 @@ test("system prompt handler confirms only the matching nudge was injected", asyn
     state.systemPromptNudge = {
         sessionId: "session-1",
         text: "<dcp-system-reminder>Context limit</dcp-system-reminder>",
+        kinds: [],
     }
     await handler({ sessionID: "session-1", model: { limit: { context: 200000 } } } as any, {
         system: ["Base system prompt"],
@@ -243,6 +246,7 @@ test("system prompt handler only appends a nudge matching the request session", 
     state.systemPromptNudge = {
         sessionId: "session-2",
         text: "<dcp-system-reminder>Other session nudge</dcp-system-reminder>",
+        kinds: [],
     }
     const handler = createSystemPromptHandler(
         state,
@@ -269,6 +273,7 @@ test("system prompt handler consumes pending nudge after appending", async () =>
     state.systemPromptNudge = {
         sessionId: "session-1",
         text: "<dcp-system-reminder>Pending nudge</dcp-system-reminder>",
+        kinds: [],
     }
     const handler = createSystemPromptHandler(
         state,
@@ -295,6 +300,7 @@ test("system prompt handler drops pending nudge when compression is denied", asy
     state.systemPromptNudge = {
         sessionId: "session-1",
         text: "<dcp-system-reminder>Pending nudge</dcp-system-reminder>",
+        kinds: [],
     }
     const handler = createSystemPromptHandler(
         state,

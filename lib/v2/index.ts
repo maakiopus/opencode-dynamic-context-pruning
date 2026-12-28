@@ -45,27 +45,9 @@ import { formatContextFooter, formatNudgeDescription, report } from "./report"
 
 export { report }
 
-// Stable markers that identify which nudge kinds are present in the combined
-// system-prompt nudge text. The full text stays model-facing; these kinds only
-// drive transcript-reminder dedupe, so they must not depend on volatile
-// guidance that changes between requests.
-const NUDGE_KIND_MARKERS: ReadonlyArray<readonly [string, string]> = [
-    ["context", "MAX CONTEXT LIMIT REACHED"],
-    ["turn", "Evaluate the conversation for compressible ranges"],
-    ["iteration", "iterating for a while"],
-]
-
-function detectNudgeKinds(text: string): Set<string> {
-    const kinds = new Set<string>()
-    for (const [kind, marker] of NUDGE_KIND_MARKERS) {
-        if (text.includes(marker)) kinds.add(kind)
-    }
-    return kinds
-}
-
 // Re-post the transcript reminder after this many requests with the same nudge
-// still active, and force a manual-style compress trigger after this many, so a
-// model that ignores nudges cannot run to the context ceiling.
+// still active, and force a compress trigger after this many, so a model that
+// ignores nudges cannot run to the context ceiling.
 const NUDGE_REPOST_AFTER_REQUESTS = 5
 const NUDGE_FORCE_AFTER_REQUESTS = 10
 
@@ -95,6 +77,10 @@ export async function setup(ctx: Plugin.Context) {
     const sessions = new Map<string, SessionState>()
     const queues = new Map<string, Promise<unknown>>()
     const limits = new Map<string, number>()
+    // Tracks which model each session's cached modelContextLimit belongs to, so a
+    // model switch to a model the catalog does not know drops the stale limit
+    // instead of computing percentage thresholds against the wrong window.
+    const modelLimitKeys = new Map<string, string>()
     const aliases: Record<string, string> = {
         task: "subagent",
         bash: "shell",
@@ -317,9 +303,16 @@ export async function setup(ctx: Plugin.Context) {
                 if (state.compressPermission === "deny") delete event.tools?.compress
                 // A catalog miss must not erase a previously cached limit: percentage
                 // thresholds silently disable themselves when it becomes undefined.
-                const catalogLimit = limits.get(`${event.model.providerID}/${event.model.id}`)
+                // But if the model changed and the catalog does not know the new one,
+                // the cached limit belongs to the old model, so drop it.
+                const modelKey = `${event.model.providerID}/${event.model.id}`
+                const catalogLimit = limits.get(modelKey)
                 if (catalogLimit !== undefined) {
                     state.modelContextLimit = catalogLimit
+                    modelLimitKeys.set(event.sessionID, modelKey)
+                } else if (modelLimitKeys.get(event.sessionID) !== modelKey) {
+                    state.modelContextLimit = undefined
+                    modelLimitKeys.set(event.sessionID, modelKey)
                 }
                 state.systemPromptTokens = countTokens(
                     event.system.map((part) => part.text).join("\n"),
@@ -404,7 +397,7 @@ export async function setup(ctx: Plugin.Context) {
                     if (!nudgeActive || !nudge) {
                         nudgeEpisodes.delete(event.sessionID)
                     } else if (confirmedNudge) {
-                        const activeKinds = detectNudgeKinds(nudge.text)
+                        const activeKinds = new Set(nudge.kinds)
                         let episode = nudgeEpisodes.get(event.sessionID)
                         if (!episode) {
                             episode = {
@@ -443,26 +436,33 @@ export async function setup(ctx: Plugin.Context) {
                             }
                         }
                         // Safety net: an over-max episode that persists without a
-                        // compress means the model keeps ignoring the nudge. Force a
-                        // manual-style trigger onto the next request. Episodes only
-                        // form when manualMode is off, so compress is never blocked
-                        // here and no compress-pending state is needed.
+                        // compress means the model keeps ignoring the nudge. Post a
+                        // standalone synthetic trigger (like /dcp-compress) so the
+                        // next request compresses without overwriting a user message.
+                        // Episodes only form when manualMode is off, so compress is
+                        // never blocked here and no compress-pending state is needed.
                         const overMax = activeKinds.has("context")
-                        if (
-                            overMax &&
-                            episode.totalRequests >= NUDGE_FORCE_AFTER_REQUESTS &&
-                            !state.pendingManualTrigger
-                        ) {
-                            state.pendingManualTrigger = {
-                                sessionId: event.sessionID,
-                                prompt: buildAutoTriggerPrompt(state, config),
+                        if (overMax && episode.totalRequests >= NUDGE_FORCE_AFTER_REQUESTS) {
+                            try {
+                                await ctx.session.synthetic({
+                                    sessionID: event.sessionID,
+                                    text: buildAutoTriggerPrompt(state, config),
+                                    description: "DCP: context limit exceeded — compressing now",
+                                    delivery: "steer",
+                                    resume: false,
+                                    metadata: { source: "dcp", kind: "auto-compress" },
+                                })
+                                logger.info("DCP auto-triggered compress after repeated nudges", {
+                                    sessionID: event.sessionID,
+                                    requests: episode.totalRequests,
+                                })
+                                episode.totalRequests = 0
+                                episode.requestsSincePost = 0
+                            } catch (error) {
+                                logger.warn("Failed to post DCP auto-compress trigger", {
+                                    error: error instanceof Error ? error.message : String(error),
+                                })
                             }
-                            logger.info("DCP auto-triggered compress after repeated nudges", {
-                                sessionID: event.sessionID,
-                                requests: episode.totalRequests,
-                            })
-                            episode.totalRequests = 0
-                            episode.requestsSincePost = 0
                         }
                     }
                 }
@@ -703,5 +703,6 @@ export async function setup(ctx: Plugin.Context) {
         limits.clear()
         lastFooter.clear()
         nudgeEpisodes.clear()
+        modelLimitKeys.clear()
     }
 }
