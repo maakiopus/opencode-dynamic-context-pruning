@@ -519,10 +519,18 @@ export async function setup(ctx: Plugin.Context) {
                         }
                         episode.totalRequests += 1
                         episode.requestsSincePost += 1
+                        const overMax = activeKinds.has("context")
+                        const overDanger = isOverDangerContext(used, state.modelContextLimit)
+                        const willAutoForce = shouldAutoForce(
+                            overMax,
+                            overDanger,
+                            episode.totalRequests,
+                            NUDGE_FORCE_AFTER_REQUESTS,
+                        )
                         const hasNewKind = [...activeKinds].some((k) => !episode.postedKinds.has(k))
                         if (
-                            hasNewKind ||
-                            episode.requestsSincePost >= NUDGE_REPOST_AFTER_REQUESTS
+                            !willAutoForce &&
+                            (hasNewKind || episode.requestsSincePost >= NUDGE_REPOST_AFTER_REQUESTS)
                         ) {
                             episode.postedKinds = activeKinds
                             episode.requestsSincePost = 0
@@ -555,16 +563,7 @@ export async function setup(ctx: Plugin.Context) {
                         // nearly-full session cannot creep past the limit on sparse
                         // traffic. The danger force is independent of the configured
                         // max, so a max threshold above the danger margin still forces.
-                        const overMax = activeKinds.has("context")
-                        const overDanger = isOverDangerContext(used, state.modelContextLimit)
-                        if (
-                            shouldAutoForce(
-                                overMax,
-                                overDanger,
-                                episode.totalRequests,
-                                NUDGE_FORCE_AFTER_REQUESTS,
-                            )
-                        ) {
+                        if (willAutoForce) {
                             // Count this trigger, but only commit it once the post
                             // succeeds, so a failed post does not inflate the count.
                             const triggerNumber = episode.autoForceCount + 1
