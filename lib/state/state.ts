@@ -70,6 +70,7 @@ export function createSessionState(idFormat: IdFormat = "xml"): SessionState {
         sessionId: null,
         isSubAgent: false,
         manualMode: false,
+        sessionSettings: {},
         compressPermission: undefined,
         pendingManualTrigger: null,
         prune: {
@@ -109,6 +110,7 @@ export function resetSessionState(state: SessionState): void {
     state.sessionId = null
     state.isSubAgent = false
     state.manualMode = false
+    state.sessionSettings = {}
     state.compressPermission = undefined
     state.pendingManualTrigger = null
     state.prune = {
@@ -174,6 +176,8 @@ export async function ensureSessionInitialized(
     if (typeof persisted.manualMode === "boolean") {
         state.manualMode = persisted.manualMode ? "active" : false
     }
+
+    state.sessionSettings = persisted.sessionSettings ?? {}
 
     state.prune.tools = loadPruneMap(persisted.prune.tools)
     state.prune.messages = loadPruneMessagesState(persisted.prune.messages)

@@ -1,7 +1,7 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync } from "fs"
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, statSync } from "fs"
 import { join, dirname } from "path"
 import { homedir } from "os"
-import { parse } from "jsonc-parser/lib/esm/main.js"
+import { applyEdits, modify, parse } from "jsonc-parser/lib/esm/main.js"
 import type { PluginInput } from "@opencode-ai/plugin"
 
 type ConfigContext = Pick<PluginInput, "directory"> & {
@@ -832,6 +832,87 @@ function createDefaultConfig(): void {
         writeFileSync(GLOBAL_CONFIG_PATH_JSONC, configContent, "utf-8")
     } catch {
         // Read-only config dir: run with defaults instead of crashing startup.
+    }
+}
+
+export interface GlobalConfigPatch {
+    mode?: "range" | "message"
+    minContextLimit?: number | string
+    maxContextLimit?: number | string
+    nudgeFrequency?: number
+    // null removes that model's override key.
+    modelMaxLimit?: { modelKey: string; value: number | string | null }
+    modelMinLimit?: { modelKey: string; value: number | string | null }
+}
+
+// Resolve the file panel edits land in, using the same precedence the loader
+// uses (project < OPENCODE_CONFIG_DIR < global is read order; highest wins):
+// an existing project dcp file shadows globals, so edits must go there to
+// stick. Falls back to creating the global file.
+function resolveGlobalWriteTarget(directory?: string): string {
+    if (directory) {
+        const projectDir = findOpencodeDir(directory)
+        if (projectDir) {
+            const projectJsonc = join(projectDir, "dcp.jsonc")
+            if (existsSync(projectJsonc)) return projectJsonc
+            const projectJson = join(projectDir, "dcp.json")
+            if (existsSync(projectJson)) return projectJson
+        }
+    }
+    const envDir = process.env.OPENCODE_CONFIG_DIR
+    if (envDir) {
+        const envJsonc = join(envDir, "dcp.jsonc")
+        if (existsSync(envJsonc)) return envJsonc
+        const envJson = join(envDir, "dcp.json")
+        if (existsSync(envJson)) return envJson
+    }
+    if (existsSync(GLOBAL_CONFIG_PATH_JSONC)) return GLOBAL_CONFIG_PATH_JSONC
+    if (existsSync(GLOBAL_CONFIG_PATH_JSON)) return GLOBAL_CONFIG_PATH_JSON
+    return GLOBAL_CONFIG_PATH_JSONC
+}
+
+// Persist panel edits to the resolved dcp config file. Uses jsonc-parser edits
+// so comments/formatting survive, and writes via temp file + rename so a
+// crash mid-write cannot truncate the user's config. Returns false on failure;
+// callers must not apply the in-memory change in that case.
+export function updateGlobalConfigFile(patch: GlobalConfigPatch, directory?: string): boolean {
+    try {
+        const target = resolveGlobalWriteTarget(directory)
+        if (!existsSync(target)) createDefaultConfig()
+        if (!existsSync(target)) return false
+
+        let text = readFileSync(target, "utf-8")
+        const setValue = (path: string[], value: unknown) => {
+            text = applyEdits(
+                text,
+                modify(text, path, value, {
+                    formattingOptions: { tabSize: 4, insertSpaces: true },
+                }),
+            )
+        }
+        if (patch.mode !== undefined) setValue(["compress", "mode"], patch.mode)
+        if (patch.minContextLimit !== undefined)
+            setValue(["compress", "minContextLimit"], patch.minContextLimit)
+        if (patch.maxContextLimit !== undefined)
+            setValue(["compress", "maxContextLimit"], patch.maxContextLimit)
+        if (patch.nudgeFrequency !== undefined)
+            setValue(["compress", "nudgeFrequency"], patch.nudgeFrequency)
+        if (patch.modelMaxLimit)
+            setValue(
+                ["compress", "modelMaxLimits", patch.modelMaxLimit.modelKey],
+                patch.modelMaxLimit.value ?? undefined,
+            )
+        if (patch.modelMinLimit)
+            setValue(
+                ["compress", "modelMinLimits", patch.modelMinLimit.modelKey],
+                patch.modelMinLimit.value ?? undefined,
+            )
+        const tempTarget = `${target}.tmp-${process.pid}`
+        writeFileSync(tempTarget, text, "utf-8")
+        renameSync(tempTarget, target)
+        return true
+    } catch {
+        return false
     }
 }
 

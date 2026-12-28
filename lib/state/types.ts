@@ -92,11 +92,21 @@ export interface Nudges {
     iterationNudgeAnchors: Set<string>
 }
 
+// Per-session overrides edited from the DCP panel's Session section.
+// Absent keys fall back to the global config value.
+export interface SessionSettings {
+    showCompression?: boolean
+    protectUserMessages?: boolean
+    turnProtection?: boolean
+    footerIndicator?: boolean
+}
+
 export interface SessionState {
     idFormat: IdFormat
     sessionId: string | null
     isSubAgent: boolean
     manualMode: false | "active" | "compress-pending"
+    sessionSettings: SessionSettings
     compressPermission: "ask" | "allow" | "deny" | undefined
     pendingManualTrigger: PendingManualTrigger | null
     prune: Prune

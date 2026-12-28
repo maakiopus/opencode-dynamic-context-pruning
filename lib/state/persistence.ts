@@ -8,7 +8,13 @@ import * as fs from "fs/promises"
 import { existsSync } from "fs"
 import { homedir } from "os"
 import { join } from "path"
-import type { CompressionBlock, PrunedMessageEntry, SessionState, SessionStats } from "./types"
+import type {
+    CompressionBlock,
+    PrunedMessageEntry,
+    SessionSettings,
+    SessionState,
+    SessionStats,
+} from "./types"
 import type { Logger } from "../logger"
 import { serializePruneMessagesState } from "./utils"
 
@@ -36,6 +42,7 @@ export interface PersistedNudges {
 export interface PersistedSessionState {
     sessionName?: string
     manualMode?: boolean
+    sessionSettings?: SessionSettings
     prune: PersistedPrune
     nudges: PersistedNudges
     stats: SessionStats
@@ -90,6 +97,7 @@ export async function saveSessionState(
         const state: PersistedSessionState = {
             sessionName: sessionName,
             manualMode: !!sessionState.manualMode,
+            sessionSettings: sessionState.sessionSettings,
             prune: {
                 tools: Object.fromEntries(sessionState.prune.tools),
                 messages: serializePruneMessagesState(sessionState.prune.messages),

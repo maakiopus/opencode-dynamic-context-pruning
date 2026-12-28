@@ -47,14 +47,20 @@ export interface NotifyPayload {
 }
 
 const settings = z.object({
-    compressMode: z.enum(["range", "message"]),
+    // Session-effective toggles (session override ?? global value).
     showCompression: z.boolean(),
     protectUserMessages: z.boolean(),
     turnProtection: z.boolean(),
     footerIndicator: z.boolean(),
+    // Global compression settings (persisted to dcp.jsonc).
+    compressMode: z.enum(["range", "message"]),
     minContextLimit: z.union([z.number(), z.string()]),
     maxContextLimit: z.union([z.number(), z.string()]),
     nudgeFrequency: z.number(),
+    // Per-model override for this session's current model, when one is known.
+    modelKey: z.string().nullable(),
+    modelMinContextLimit: z.union([z.number(), z.string()]).optional(),
+    modelMaxContextLimit: z.union([z.number(), z.string()]).optional(),
 })
 
 export const rpc = {
@@ -76,16 +82,27 @@ export const rpc = {
             }),
         },
         manual: { input: session.extend({ enabled: z.boolean() }), output: z.object({}) },
+        // Global settings: applied in memory and persisted to dcp.jsonc.
+        // Model override fields apply to modelKey only (null removes).
         configure: {
+            input: session.extend({
+                mode: z.enum(["range", "message"]).optional(),
+                minContextLimit: z.union([z.number(), z.string()]).optional(),
+                maxContextLimit: z.union([z.number(), z.string()]).optional(),
+                nudgeFrequency: z.number().optional(),
+                modelKey: z.string().optional(),
+                modelMinContextLimit: z.union([z.number(), z.string(), z.null()]).optional(),
+                modelMaxContextLimit: z.union([z.number(), z.string(), z.null()]).optional(),
+            }),
+            output: z.object({}),
+        },
+        // Per-session settings: persisted with the session state only.
+        configureSession: {
             input: session.extend({
                 showCompression: z.boolean().optional(),
                 protectUserMessages: z.boolean().optional(),
                 turnProtection: z.boolean().optional(),
                 footerIndicator: z.boolean().optional(),
-                mode: z.enum(["range", "message"]).optional(),
-                minContextLimit: z.union([z.number(), z.string()]).optional(),
-                maxContextLimit: z.union([z.number(), z.string()]).optional(),
-                nudgeFrequency: z.number().optional(),
             }),
             output: z.object({}),
         },

@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-import { getConfig } from "../config"
+import { getConfig, updateGlobalConfigFile, type PluginConfig } from "../config"
+import { getModelInfo } from "../messages/inject/utils"
 import { Logger } from "../logger"
 import { PromptStore } from "../prompts/store"
 import { createCompressMessageTool, createCompressRangeTool } from "../compress"
@@ -105,6 +106,36 @@ export async function setup(ctx: Plugin.Context) {
     ]) {
         for (const name of [...list])
             if (aliases[name] && !list.includes(aliases[name]!)) list.push(aliases[name]!)
+    }
+
+    // Effective config for one session: global config with the session's
+    // panel overrides applied. Returns the shared object when nothing is
+    // overridden so the common path pays no clone cost.
+    function cfgFor(state: SessionState): PluginConfig {
+        const s = state.sessionSettings
+        if (
+            s.showCompression === undefined &&
+            s.protectUserMessages === undefined &&
+            s.turnProtection === undefined &&
+            s.footerIndicator === undefined
+        ) {
+            return config
+        }
+        return {
+            ...config,
+            footerIndicator: s.footerIndicator ?? config.footerIndicator,
+            turnProtection:
+                s.turnProtection === undefined
+                    ? config.turnProtection
+                    : { ...config.turnProtection, enabled: s.turnProtection },
+            compress: {
+                ...config.compress,
+                ...(s.showCompression !== undefined ? { showCompression: s.showCompression } : {}),
+                ...(s.protectUserMessages !== undefined
+                    ? { protectUserMessages: s.protectUserMessages }
+                    : {}),
+            },
+        }
     }
 
     function serial<T>(sessionID: string, operation: () => Promise<T>): Promise<T> {
@@ -325,6 +356,7 @@ export async function setup(ctx: Plugin.Context) {
                     return
                 }
                 if (state.compressPermission === "deny") delete event.tools?.compress
+                const sessionConfig = cfgFor(state)
                 // A catalog miss must not erase a previously cached limit: percentage
                 // thresholds silently disable themselves when it becomes undefined.
                 // But if the model changed and the catalog does not know the new one,
@@ -350,7 +382,7 @@ export async function setup(ctx: Plugin.Context) {
                 assignMessageRefs(state, view.messages)
                 // Compaction may select only a prefix; block origins can be in the retained tail.
                 syncCompressionBlocks(state, logger, messages)
-                syncToolCache(state, config, logger, view.messages)
+                syncToolCache(state, sessionConfig, logger, view.messages)
                 buildToolIdList(state, view.messages)
                 // Over the model's hard ceiling the provider rejects the request
                 // before the model can answer, so the model-driven compress tool
@@ -405,7 +437,7 @@ export async function setup(ctx: Plugin.Context) {
                         }
                     }
                 }
-                prune(state, logger, config, view.messages, view.summaryBase)
+                prune(state, logger, sessionConfig, view.messages, view.summaryBase)
                 await injectExtendedSubAgentResults(
                     client,
                     state,
@@ -413,18 +445,18 @@ export async function setup(ctx: Plugin.Context) {
                     view.messages,
                     config.experimental.allowSubAgents,
                 )
-                const priorities = buildPriorityMap(config, state, view.messages)
+                const priorities = buildPriorityMap(sessionConfig, state, view.messages)
                 prompts.reload()
                 injectCompressNudges(
                     state,
-                    config,
+                    sessionConfig,
                     logger,
                     view.messages,
                     prompts.getRuntimePrompts(),
                     priorities,
                     kind === "context",
                 )
-                injectMessageIds(state, config, view.messages, priorities)
+                injectMessageIds(state, sessionConfig, view.messages, priorities)
                 // The host footer already shows context usage ("251,387 (25%)"),
                 // so DCP only appears there while a compression nudge is active:
                 // a warning-colored metric ("62% 620K/1M") the host cannot show.
@@ -432,7 +464,7 @@ export async function setup(ctx: Plugin.Context) {
                 const nudgeActive = !!nudge && nudge.sessionId === event.sessionID
                 const used = getCurrentTokenUsage(state, view.messages)
                 const footerText =
-                    config.footerIndicator && nudgeActive
+                    sessionConfig.footerIndicator && nudgeActive
                         ? formatContextFooter(used, state.modelContextLimit ?? 0)
                         : null
                 const footerKey = footerText === null ? "" : `${footerText}|1`
@@ -451,7 +483,7 @@ export async function setup(ctx: Plugin.Context) {
                 await createSystemPromptHandler(
                     state,
                     logger,
-                    config,
+                    sessionConfig,
                     prompts,
                     kind === "context"
                         ? () => {
@@ -590,7 +622,13 @@ export async function setup(ctx: Plugin.Context) {
         const define = (state: SessionState): ToolDefinition =>
             (config.compress.mode === "message"
                 ? createCompressMessageTool
-                : createCompressRangeTool)({ client, state, logger, config, prompts })
+                : createCompressRangeTool)({
+                client,
+                state,
+                logger,
+                config: cfgFor(state),
+                prompts,
+            })
         await ctx.tool.transform((editor) => {
             const definition = define(createSessionState("compact"))
             if (editor.get("compress")) editor.remove("compress")
@@ -690,7 +728,7 @@ export async function setup(ctx: Plugin.Context) {
                                 client,
                                 state,
                                 logger,
-                                config,
+                                cfgFor(state),
                                 ctx.location.directory,
                                 { global: { compress: permission }, agents: {} },
                             )(
@@ -761,6 +799,12 @@ export async function setup(ctx: Plugin.Context) {
                     : permissionBlocked
                       ? "Compression is denied by permissions."
                       : undefined
+                const effective = cfgFor(state)
+                const { providerId, modelId } = getModelInfo(messages)
+                const modelKey =
+                    providerId !== undefined && modelId !== undefined
+                        ? `${providerId}/${modelId}`
+                        : null
                 return {
                     manualMode: !!state.manualMode,
                     canCompress: !subagentBlocked && !permissionBlocked,
@@ -769,13 +813,22 @@ export async function setup(ctx: Plugin.Context) {
                     stats: await buildStatsReport(state, logger),
                     settings: {
                         compressMode: config.compress.mode,
-                        showCompression: config.compress.showCompression,
-                        protectUserMessages: config.compress.protectUserMessages,
-                        turnProtection: config.turnProtection.enabled,
-                        footerIndicator: config.footerIndicator,
+                        showCompression: effective.compress.showCompression,
+                        protectUserMessages: effective.compress.protectUserMessages,
+                        turnProtection: effective.turnProtection.enabled,
+                        footerIndicator: effective.footerIndicator,
                         minContextLimit: config.compress.minContextLimit,
                         maxContextLimit: config.compress.maxContextLimit,
                         nudgeFrequency: config.compress.nudgeFrequency,
+                        modelKey,
+                        modelMinContextLimit:
+                            modelKey !== null
+                                ? config.compress.modelMinLimits?.[modelKey]
+                                : undefined,
+                        modelMaxContextLimit:
+                            modelKey !== null
+                                ? config.compress.modelMaxLimits?.[modelKey]
+                                : undefined,
                     },
                 }
             }),
@@ -816,29 +869,93 @@ export async function setup(ctx: Plugin.Context) {
                         `Invalid maxContextLimit: ${JSON.stringify(patch.maxContextLimit)}`,
                     )
                 }
-                // Resolve percents against the cached model window when known,
-                // so mixed number/percent pairs are comparable too.
+                // Compare a min/max pair. Percent-vs-percent compares
+                // numerically even without a known window; mixed kinds
+                // resolve against the cached model window when available.
                 const modelLimit = sessions.get(sessionID)?.modelContextLimit
                 const resolveLimit = (value: number | `${number}%`): number | undefined => {
                     if (typeof value === "number") return value
                     if (!modelLimit) return undefined
                     return (parseFloat(value) / 100) * modelLimit
                 }
-                const minTokens = resolveLimit(nextMin)
-                const maxTokens = resolveLimit(nextMax)
-                if (minTokens !== undefined && maxTokens !== undefined && minTokens > maxTokens) {
+                const exceeds = (a: number | `${number}%`, b: number | `${number}%`): boolean => {
+                    if (typeof a === "string" && typeof b === "string")
+                        return parseFloat(a) > parseFloat(b)
+                    const resolvedA = resolveLimit(a)
+                    const resolvedB = resolveLimit(b)
+                    return (
+                        resolvedA !== undefined && resolvedB !== undefined && resolvedA > resolvedB
+                    )
+                }
+                if (exceeds(nextMin, nextMax)) {
                     throw new Error("minContextLimit must not exceed maxContextLimit")
                 }
-                if (patch.showCompression !== undefined)
-                    config.compress.showCompression = patch.showCompression
-                if (patch.protectUserMessages !== undefined)
-                    config.compress.protectUserMessages = patch.protectUserMessages
-                if (patch.turnProtection !== undefined)
-                    config.turnProtection.enabled = patch.turnProtection
-                if (patch.footerIndicator !== undefined) {
-                    config.footerIndicator = patch.footerIndicator
-                    // Clear any reminder already shown in the prompt footer.
-                    if (!patch.footerIndicator) await emitNudge?.(sessionID, null, false)
+                // Model-override validation against post-patch globals:
+                // effective override-or-global pair must stay min <= max.
+                // null removes an override.
+                if (patch.modelKey) {
+                    const key = patch.modelKey
+                    for (const [name, value] of [
+                        ["modelMinContextLimit", patch.modelMinContextLimit],
+                        ["modelMaxContextLimit", patch.modelMaxContextLimit],
+                    ] as const) {
+                        if (value !== undefined && value !== null && !isValidContextLimit(value)) {
+                            throw new Error(`Invalid ${name}: ${JSON.stringify(value)}`)
+                        }
+                    }
+                    const toLimit = (
+                        override: number | string | null | undefined,
+                        existing: number | `${number}%` | undefined,
+                        global: number | `${number}%`,
+                    ): number | `${number}%` =>
+                        override === null
+                            ? global
+                            : override !== undefined
+                              ? (override as number | `${number}%`)
+                              : (existing ?? global)
+                    const effMin = toLimit(
+                        patch.modelMinContextLimit,
+                        config.compress.modelMinLimits?.[key],
+                        nextMin,
+                    )
+                    const effMax = toLimit(
+                        patch.modelMaxContextLimit,
+                        config.compress.modelMaxLimits?.[key],
+                        nextMax,
+                    )
+                    if (exceeds(effMin, effMax)) {
+                        throw new Error(
+                            "model minContextLimit must not exceed model maxContextLimit",
+                        )
+                    }
+                }
+                // Persist to dcp.jsonc BEFORE mutating in-memory state, so a
+                // write failure surfaces as an error with nothing applied.
+                const filePatch: Parameters<typeof updateGlobalConfigFile>[0] = {}
+                if (patch.mode !== undefined) filePatch.mode = patch.mode
+                if (patch.minContextLimit !== undefined)
+                    filePatch.minContextLimit = patch.minContextLimit
+                if (patch.maxContextLimit !== undefined)
+                    filePatch.maxContextLimit = patch.maxContextLimit
+                if (patch.nudgeFrequency !== undefined && patch.nudgeFrequency >= 1)
+                    filePatch.nudgeFrequency = Math.round(patch.nudgeFrequency)
+                if (patch.modelKey && patch.modelMaxContextLimit !== undefined)
+                    filePatch.modelMaxLimit = {
+                        modelKey: patch.modelKey,
+                        value: patch.modelMaxContextLimit,
+                    }
+                if (patch.modelKey && patch.modelMinContextLimit !== undefined)
+                    filePatch.modelMinLimit = {
+                        modelKey: patch.modelKey,
+                        value: patch.modelMinContextLimit,
+                    }
+                if (
+                    Object.keys(filePatch).length > 0 &&
+                    !updateGlobalConfigFile(filePatch, ctx.location.directory)
+                ) {
+                    throw new Error(
+                        "Failed to save DCP global config to dcp.jsonc — change not applied",
+                    )
                 }
                 if (
                     patch.minContextLimit !== undefined &&
@@ -864,9 +981,10 @@ export async function setup(ctx: Plugin.Context) {
                             await ctx.tool.reload()
                         } catch (error) {
                             // Executor already follows config.compress.mode; if the
-                            // advertised schema cannot be reloaded, roll back so the
-                            // model-facing schema and executor stay in sync.
+                            // advertised schema cannot be reloaded, roll back memory
+                            // and file so schema, executor, and disk stay in sync.
                             config.compress.mode = previousMode
+                            updateGlobalConfigFile({ mode: previousMode }, ctx.location.directory)
                             logger.warn("Failed to reload compress tool after mode switch", {
                                 error: error instanceof Error ? error.message : String(error),
                             })
@@ -874,6 +992,41 @@ export async function setup(ctx: Plugin.Context) {
                         }
                     }
                 }
+                if (patch.modelKey) {
+                    const key = patch.modelKey
+                    if (patch.modelMaxContextLimit !== undefined) {
+                        config.compress.modelMaxLimits ??= {}
+                        if (patch.modelMaxContextLimit === null)
+                            delete config.compress.modelMaxLimits[key]
+                        else
+                            config.compress.modelMaxLimits[key] = patch.modelMaxContextLimit as
+                                number | `${number}%`
+                    }
+                    if (patch.modelMinContextLimit !== undefined) {
+                        config.compress.modelMinLimits ??= {}
+                        if (patch.modelMinContextLimit === null)
+                            delete config.compress.modelMinLimits[key]
+                        else
+                            config.compress.modelMinLimits[key] = patch.modelMinContextLimit as
+                                number | `${number}%`
+                    }
+                }
+                return {}
+            }),
+        configureSession: ({ sessionID, ...patch }) =>
+            serial(sessionID, async () => {
+                const { state } = await load(sessionID)
+                if (patch.showCompression !== undefined)
+                    state.sessionSettings.showCompression = patch.showCompression
+                if (patch.protectUserMessages !== undefined)
+                    state.sessionSettings.protectUserMessages = patch.protectUserMessages
+                if (patch.turnProtection !== undefined)
+                    state.sessionSettings.turnProtection = patch.turnProtection
+                if (patch.footerIndicator !== undefined)
+                    state.sessionSettings.footerIndicator = patch.footerIndicator
+                await saveSessionState(state, logger)
+                // Clear any reminder already shown in the prompt footer.
+                if (patch.footerIndicator === false) await emitNudge?.(sessionID, null, false)
                 return {}
             }),
     })

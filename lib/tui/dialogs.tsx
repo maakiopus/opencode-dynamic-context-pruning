@@ -520,7 +520,15 @@ export function DcpSettingsDialog(props: {
         if (row.kind === "cycle") {
             const step = dir ?? 1
             const index = row.values.indexOf(row.value)
-            const next = row.values[(index + step + row.values.length) % row.values.length]
+            // Clamp instead of wrapping: at 100% (last preset) right/enter
+            // stays at 100% rather than rolling over to the first preset.
+            const clamped =
+                index === -1
+                    ? step >= 0
+                        ? 0
+                        : row.values.length - 1
+                    : Math.max(0, Math.min(row.values.length - 1, index + step))
+            const next = row.values[clamped]
             if (next !== undefined && next !== row.value) row.onChange(next)
             return
         }

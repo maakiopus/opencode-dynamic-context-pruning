@@ -110,7 +110,7 @@ export async function setup(ctx: Plugin.Context) {
                 id: "manual",
                 title: "Manual mode",
                 description:
-                    "Require /dcp-compress to trigger compression manually (saved per session)",
+                    "This session only, saved with the session. When on, DCP never compresses on its own — compression runs only when you invoke /dcp-compress.",
                 category: "Session",
                 kind: "toggle",
                 value: manual(),
@@ -124,13 +124,14 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "showCompression",
                 title: "Show compression summaries",
-                description: "Show compression summaries in DCP notices (runtime)",
-                category: "Runtime",
+                description:
+                    "This session only. Include the generated summary text in DCP notices after a compression, instead of only token counts.",
+                category: "Session",
                 kind: "toggle",
                 value: cfg().showCompression,
                 onChange: (v) => {
                     void client
-                        .configure({ sessionID, showCompression: v }, options())
+                        .configureSession({ sessionID, showCompression: v }, options())
                         .then(() => setCfg((s) => ({ ...s, showCompression: v })))
                         .catch(errorToast)
                 },
@@ -138,13 +139,14 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "protectUserMessages",
                 title: "Protect user messages",
-                description: "Never compress user prompt messages (runtime)",
-                category: "Runtime",
+                description:
+                    "This session only. Your messages are never compressed away; only assistant and tool content is summarized.",
+                category: "Session",
                 kind: "toggle",
                 value: cfg().protectUserMessages,
                 onChange: (v) => {
                     void client
-                        .configure({ sessionID, protectUserMessages: v }, options())
+                        .configureSession({ sessionID, protectUserMessages: v }, options())
                         .then(() => setCfg((s) => ({ ...s, protectUserMessages: v })))
                         .catch(errorToast)
                 },
@@ -152,13 +154,14 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "turnProtection",
                 title: "Turn protection",
-                description: "Keep recent turns from being compressed (runtime)",
-                category: "Runtime",
+                description:
+                    "This session only. Tool outputs from the most recent turns are never pruned, so fresh work stays verbatim.",
+                category: "Session",
                 kind: "toggle",
                 value: cfg().turnProtection,
                 onChange: (v) => {
                     void client
-                        .configure({ sessionID, turnProtection: v }, options())
+                        .configureSession({ sessionID, turnProtection: v }, options())
                         .then(() => setCfg((s) => ({ ...s, turnProtection: v })))
                         .catch(errorToast)
                 },
@@ -166,13 +169,14 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "footerIndicator",
                 title: "Footer indicator",
-                description: "Warn in the prompt footer while a nudge is active (runtime)",
-                category: "Runtime",
+                description:
+                    "This session only. Show a context-usage reminder in the prompt footer while a compression nudge is active.",
+                category: "Session",
                 kind: "toggle",
                 value: cfg().footerIndicator,
                 onChange: (v) => {
                     void client
-                        .configure({ sessionID, footerIndicator: v }, options())
+                        .configureSession({ sessionID, footerIndicator: v }, options())
                         .then(() => setCfg((s) => ({ ...s, footerIndicator: v })))
                         .catch(errorToast)
                 },
@@ -180,8 +184,9 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "mode",
                 title: "Mode",
-                description: "range spans or message-by-message compression (runtime)",
-                category: "Compression",
+                description:
+                    "Global — saved in dcp.jsonc (project file when present, otherwise global), applies to all sessions there. 'range' compresses spans of messages into one summary; 'message' compresses individual messages with priority labels.",
+                category: "Global",
                 kind: "cycle",
                 value: cfg().compressMode,
                 values: ["range", "message"],
@@ -197,11 +202,20 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "min",
                 title: "Min context limit",
-                description: "Token threshold where compression reminders start (runtime)",
-                category: "Compression",
+                description:
+                    "Global — saved in dcp.jsonc (project file when present, otherwise global), applies to all sessions there. At or above this usage DCP starts sending gentle compression reminders. Percentage = share of the model's window.",
+                category: "Global",
                 kind: "cycle",
                 value: String(cfg().minContextLimit),
-                values: presets(String(cfg().minContextLimit), ["40%", "50%", "60%", "70%"]),
+                values: presets(String(cfg().minContextLimit), [
+                    "40%",
+                    "50%",
+                    "60%",
+                    "70%",
+                    "80%",
+                    "90%",
+                    "100%",
+                ]),
                 onChange: (v) => {
                     void client
                         .configure({ sessionID, minContextLimit: v }, options())
@@ -212,11 +226,19 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "max",
                 title: "Max context limit",
-                description: "Token threshold for strong compression reminders (runtime)",
-                category: "Compression",
+                description:
+                    "Global — saved in dcp.jsonc (project file when present, otherwise global), applies to all sessions there. Above this usage DCP sends strong compression reminders every nudge cycle until compression runs. Percentage = share of the model's window.",
+                category: "Global",
                 kind: "cycle",
                 value: String(cfg().maxContextLimit),
-                values: presets(String(cfg().maxContextLimit), ["50%", "60%", "70%", "80%"]),
+                values: presets(String(cfg().maxContextLimit), [
+                    "50%",
+                    "60%",
+                    "70%",
+                    "80%",
+                    "90%",
+                    "100%",
+                ]),
                 onChange: (v) => {
                     void client
                         .configure({ sessionID, maxContextLimit: v }, options())
@@ -227,8 +249,9 @@ export async function setup(ctx: Plugin.Context) {
             {
                 id: "nudge",
                 title: "Nudge frequency",
-                description: "Messages between context-limit reminders (runtime)",
-                category: "Compression",
+                description:
+                    "Global — saved in dcp.jsonc (project file when present, otherwise global), applies to all sessions there. Messages between strong reminders while over the max limit. 1 = remind on every message.",
+                category: "Global",
                 kind: "cycle",
                 value: String(cfg().nudgeFrequency),
                 values: presets(String(cfg().nudgeFrequency), ["5", "10", "15", "20", "30", "50"]),
@@ -239,6 +262,109 @@ export async function setup(ctx: Plugin.Context) {
                         .catch(errorToast)
                 },
             },
+            {
+                id: "modelInfo",
+                title: "Model override",
+                description: cfg().modelKey
+                    ? `The min/max below apply only to ${cfg().modelKey}, saved under compress.modelMinLimits/modelMaxLimits in dcp.jsonc. Global limits above are unchanged.`
+                    : "No model detected for this session yet. Send a message first, then reopen this panel to add a per-model override.",
+                category: "Model override",
+                kind: "info",
+                value: cfg().modelKey
+                    ? cfg().modelMinContextLimit !== undefined ||
+                      cfg().modelMaxContextLimit !== undefined
+                        ? "active"
+                        : "not set (using global)"
+                    : "no model",
+            },
+            ...(cfg().modelKey
+                ? [
+                      {
+                          id: "modelMin",
+                          title: "Model min context limit",
+                          description: `Model override for ${cfg().modelKey} — replaces the global min limit only for this model.`,
+                          category: "Model override",
+                          kind: "cycle" as const,
+                          value: String(cfg().modelMinContextLimit ?? cfg().minContextLimit),
+                          values: presets(
+                              String(cfg().modelMinContextLimit ?? cfg().minContextLimit),
+                              ["40%", "50%", "60%", "70%", "80%", "90%", "100%"],
+                          ),
+                          onChange: (v: string) => {
+                              void client
+                                  .configure(
+                                      {
+                                          sessionID,
+                                          modelKey: cfg().modelKey ?? undefined,
+                                          modelMinContextLimit: v,
+                                      },
+                                      options(),
+                                  )
+                                  .then(() => setCfg((s) => ({ ...s, modelMinContextLimit: v })))
+                                  .catch(errorToast)
+                          },
+                      },
+                      {
+                          id: "modelMax",
+                          title: "Model max context limit",
+                          description: `Model override for ${cfg().modelKey} — replaces the global max limit only for this model.`,
+                          category: "Model override",
+                          kind: "cycle" as const,
+                          value: String(cfg().modelMaxContextLimit ?? cfg().maxContextLimit),
+                          values: presets(
+                              String(cfg().modelMaxContextLimit ?? cfg().maxContextLimit),
+                              ["50%", "60%", "70%", "80%", "90%", "100%"],
+                          ),
+                          onChange: (v: string) => {
+                              void client
+                                  .configure(
+                                      {
+                                          sessionID,
+                                          modelKey: cfg().modelKey ?? undefined,
+                                          modelMaxContextLimit: v,
+                                      },
+                                      options(),
+                                  )
+                                  .then(() => setCfg((s) => ({ ...s, modelMaxContextLimit: v })))
+                                  .catch(errorToast)
+                          },
+                      },
+                  ]
+                : []),
+            ...(cfg().modelKey &&
+            (cfg().modelMinContextLimit !== undefined || cfg().modelMaxContextLimit !== undefined)
+                ? [
+                      {
+                          id: "modelRemove",
+                          title: "Remove model override",
+                          description:
+                              "Deletes this model's min/max overrides from dcp.jsonc; the global limits apply again. Global settings are not changed.",
+                          category: "Model override",
+                          kind: "action" as const,
+                          value: "Remove",
+                          onSelect: () => {
+                              void client
+                                  .configure(
+                                      {
+                                          sessionID,
+                                          modelKey: cfg().modelKey ?? undefined,
+                                          modelMinContextLimit: null,
+                                          modelMaxContextLimit: null,
+                                      },
+                                      options(),
+                                  )
+                                  .then(() =>
+                                      setCfg((s) => ({
+                                          ...s,
+                                          modelMinContextLimit: undefined,
+                                          modelMaxContextLimit: undefined,
+                                      })),
+                                  )
+                                  .catch(errorToast)
+                          },
+                      },
+                  ]
+                : []),
             {
                 id: "context",
                 title: "Context",
