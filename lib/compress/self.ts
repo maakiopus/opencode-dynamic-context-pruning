@@ -23,6 +23,13 @@ const SELF_COMPRESS_CHUNK_MIN = 20_000
 // The verbatim tail must leave room for the summaries and system prompt. On small
 // windows a fixed tail could exceed the whole limit, so cap it as a fraction.
 const SELF_COMPRESS_TAIL_MAX_FRACTION = 0.6
+// The provider rejects a request when prompt tokens plus the output reserve exceed
+// the window, so waiting until the estimate passes the full ceiling is too late —
+// the request is already rejected in the band between (ceiling - reserve) and the
+// ceiling. Leave this many tokens of headroom so self-compression fires before the
+// rejection. The reserve covers the model's output max_tokens plus estimate
+// undercount (system-prompt delta, injected nudges, ID tags).
+export const SELF_COMPRESS_HEADROOM_TOKENS = 4096
 
 export interface SelfCompressDeps {
     state: SessionState
@@ -132,6 +139,15 @@ export function clampTailTokens(tailTokens: number, modelContextLimit: number | 
         tailTokens,
         Math.max(1, Math.floor(modelContextLimit * SELF_COMPRESS_TAIL_MAX_FRACTION)),
     )
+}
+
+// The estimate at which self-compression must fire. The provider rejects a request
+// once prompt + output reserve exceeds the window, so this sits below the ceiling
+// by the headroom reserve. On a window too small to reserve from, fall back to the
+// ceiling so self-compression does not fire on every request.
+export function selfCompressTriggerThreshold(modelContextLimit: number): number {
+    const threshold = modelContextLimit - SELF_COMPRESS_HEADROOM_TOKENS
+    return threshold > 0 ? threshold : modelContextLimit
 }
 
 // Tool input/output can hold circular references; JSON.stringify would throw and

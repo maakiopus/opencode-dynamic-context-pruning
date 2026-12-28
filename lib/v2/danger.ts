@@ -33,3 +33,27 @@ export function shouldAutoForce(
     const threshold = autoForceThreshold(overDanger, normalThreshold)
     return (overDanger || overMax) && totalRequests >= threshold
 }
+
+// A model mid-task keeps ignoring the auto-compress trigger, so the prompt escalates
+// once it has ignored the trigger a few times, and the forcefulness scales with the
+// headroom left: the closer to the ceiling, the more urgent the wording. Level 0 is
+// the base prompt; higher levels add ignore-count and rejection-risk framing.
+export const AUTO_TRIGGER_ESCALATE_AFTER = 2
+const ESCALATE_FIRM_HEADROOM_FRACTION = 0.15
+const ESCALATE_URGENT_HEADROOM_FRACTION = 0.05
+
+export function autoTriggerLevel(
+    used: number,
+    modelContextLimit: number | undefined,
+    autoForceCount: number,
+): 0 | 1 | 2 {
+    // Stay at the base prompt until the model has actually ignored the trigger a
+    // few times; a first trigger should not shout.
+    if (autoForceCount < AUTO_TRIGGER_ESCALATE_AFTER) return 0
+    // Without a known limit there is no headroom to gauge, so stay at the base.
+    if (modelContextLimit === undefined || modelContextLimit <= 0) return 0
+    const headroomFraction = (modelContextLimit - used) / modelContextLimit
+    if (headroomFraction < ESCALATE_URGENT_HEADROOM_FRACTION) return 2
+    if (headroomFraction < ESCALATE_FIRM_HEADROOM_FRACTION) return 1
+    return 0
+}

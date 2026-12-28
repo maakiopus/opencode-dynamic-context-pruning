@@ -4,6 +4,7 @@ import { createSessionState, type WithParts } from "../lib/state"
 import { countAllMessageTokens } from "../lib/token-utils"
 import {
     SELF_COMPRESS_DEFAULT_TAIL_TOKENS,
+    SELF_COMPRESS_HEADROOM_TOKENS,
     buildSelfCompressPrompt,
     chunkOlderMessages,
     clampTailTokens,
@@ -12,6 +13,7 @@ import {
     findTailStartIndex,
     selfCompressChunkTokens,
     selfCompressOverLimit,
+    selfCompressTriggerThreshold,
     serializeMessagesForSummary,
 } from "../lib/compress/self"
 
@@ -122,6 +124,15 @@ test("clampTailTokens caps the tail on small windows and passes it through other
     assert.equal(clampTailTokens(50_000, 262_144), 50_000)
     // Small window: the tail is capped to a fraction of the limit.
     assert.equal(clampTailTokens(50_000, 32_000), Math.floor(32_000 * 0.6))
+})
+
+test("selfCompressTriggerThreshold fires below the ceiling by the headroom reserve", () => {
+    // Large window: fire 4096 tokens below the ceiling, before the request is
+    // rejected by the output reserve.
+    assert.equal(selfCompressTriggerThreshold(262_144), 262_144 - SELF_COMPRESS_HEADROOM_TOKENS)
+    // Window too small to reserve from: fall back to the ceiling so self-compression
+    // does not fire on every request.
+    assert.equal(selfCompressTriggerThreshold(2_048), 2_048)
 })
 
 test("estimateIncomingContextTokens adds content appended after the last assistant message", () => {

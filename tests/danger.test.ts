@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+    AUTO_TRIGGER_ESCALATE_AFTER,
     DANGER_CONTEXT_PERCENT,
     DANGER_FORCE_AFTER_REQUESTS,
     autoForceThreshold,
+    autoTriggerLevel,
     isOverDangerContext,
     shouldAutoForce,
 } from "../lib/v2/danger"
@@ -48,4 +50,40 @@ test("auto-force keeps the normal patience when only over max", () => {
 
 test("auto-force stays quiet when neither over max nor over danger", () => {
     assert.equal(shouldAutoForce(false, false, 1000, NORMAL_THRESHOLD), false)
+})
+
+test("auto-trigger escalation stays at the base prompt until the trigger is ignored enough", () => {
+    const limit = 262144
+    // Below the ignore gate: never escalate, even with no headroom left.
+    for (let count = 0; count < AUTO_TRIGGER_ESCALATE_AFTER; count++) {
+        assert.equal(autoTriggerLevel(limit, limit, count), 0)
+    }
+    // Without a resolvable limit there is no headroom to gauge.
+    assert.equal(autoTriggerLevel(200000, undefined, 10), 0)
+    assert.equal(autoTriggerLevel(200000, 0, 10), 0)
+})
+
+test("auto-trigger escalation forcefulness scales with the headroom left", () => {
+    const limit = 262144
+    const count = AUTO_TRIGGER_ESCALATE_AFTER
+    // Healthy headroom (>15%): base prompt.
+    assert.equal(autoTriggerLevel(Math.floor(limit * 0.8), limit, count), 0)
+    // Moderate headroom (5-15%): firm prompt.
+    assert.equal(autoTriggerLevel(Math.floor(limit * 0.9), limit, count), 1)
+    // Critically low headroom (<5%): urgent prompt.
+    assert.equal(autoTriggerLevel(Math.floor(limit * 0.97), limit, count), 2)
+})
+
+test("auto-trigger escalation boundary headrooms resolve deterministically", () => {
+    // limit=100000 makes 0.15 and 0.05 headroom exact.
+    const limit = 100_000
+    const count = AUTO_TRIGGER_ESCALATE_AFTER
+    // Exactly 0.15 headroom is not "< 0.15", so it stays at the base prompt.
+    assert.equal(autoTriggerLevel(limit - 15_000, limit, count), 0)
+    // One token below that boundary drops into the firm tier.
+    assert.equal(autoTriggerLevel(limit - 14_999, limit, count), 1)
+    // Exactly 0.05 headroom is not "< 0.05" but is "< 0.15", so firm.
+    assert.equal(autoTriggerLevel(limit - 5_000, limit, count), 1)
+    // One token below that boundary is the urgent tier.
+    assert.equal(autoTriggerLevel(limit - 4_999, limit, count), 2)
 })

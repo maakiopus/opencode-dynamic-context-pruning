@@ -42,8 +42,12 @@ import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
 import { rpc, type NotifyPayload } from "./rpc"
 import { formatContextFooter, formatNudgeDescription, report } from "./report"
-import { isOverDangerContext, shouldAutoForce } from "./danger"
-import { estimateIncomingContextTokens, selfCompressOverLimit } from "../compress/self"
+import { autoTriggerLevel, isOverDangerContext, shouldAutoForce } from "./danger"
+import {
+    estimateIncomingContextTokens,
+    selfCompressOverLimit,
+    selfCompressTriggerThreshold,
+} from "../compress/self"
 
 export { report }
 
@@ -126,7 +130,12 @@ export async function setup(ctx: Plugin.Context) {
     // safety net that force-triggers compression for models that ignore nudges.
     const nudgeEpisodes = new Map<
         string,
-        { postedKinds: Set<string>; requestsSincePost: number; totalRequests: number }
+        {
+            postedKinds: Set<string>
+            requestsSincePost: number
+            totalRequests: number
+            autoForceCount: number
+        }
     >()
     // Last self-compression timestamp per session, so an over-limit session is
     // not re-summarized on every request while it stays above the model limit.
@@ -344,13 +353,15 @@ export async function setup(ctx: Plugin.Context) {
                 // blocks while keeping the recent tail verbatim. Runs before
                 // prune() so the new blocks apply to this request. The trigger uses
                 // the estimated incoming request (previous context + the new user
-                // message), not the frozen previous-request proxy, so a rejected
-                // request still fires self-compression instead of stalling.
+                // message) and fires below the ceiling by the output-reserve
+                // headroom, so a request that would be rejected still triggers
+                // self-compression instead of stalling.
                 if (
                     kind === "context" &&
                     config.compress.selfCompress &&
                     state.modelContextLimit !== undefined &&
-                    estimateIncomingContextTokens(state, view.messages) > state.modelContextLimit
+                    estimateIncomingContextTokens(state, view.messages) >
+                        selfCompressTriggerThreshold(state.modelContextLimit)
                 ) {
                     const lastRun = selfCompressLastRun.get(event.sessionID) ?? 0
                     if (Date.now() - lastRun >= SELF_COMPRESS_COOLDOWN_MS) {
@@ -465,6 +476,7 @@ export async function setup(ctx: Plugin.Context) {
                                 postedKinds: new Set(),
                                 requestsSincePost: 0,
                                 totalRequests: 0,
+                                autoForceCount: 0,
                             }
                             nudgeEpisodes.set(event.sessionID, episode)
                         }
@@ -516,10 +528,26 @@ export async function setup(ctx: Plugin.Context) {
                                 NUDGE_FORCE_AFTER_REQUESTS,
                             )
                         ) {
+                            // Count this trigger, but only commit it once the post
+                            // succeeds, so a failed post does not inflate the count.
+                            const triggerNumber = episode.autoForceCount + 1
+                            const escalation = {
+                                level: autoTriggerLevel(
+                                    used,
+                                    state.modelContextLimit,
+                                    triggerNumber,
+                                ),
+                                ignoredCount: triggerNumber,
+                            }
                             try {
                                 await ctx.session.synthetic({
                                     sessionID: event.sessionID,
-                                    text: buildAutoTriggerPrompt(state, config, overMax),
+                                    text: buildAutoTriggerPrompt(
+                                        state,
+                                        config,
+                                        overMax,
+                                        escalation,
+                                    ),
                                     description: overMax
                                         ? "DCP: context limit exceeded — compressing now"
                                         : "DCP: context nearly full — compressing now",
@@ -527,10 +555,12 @@ export async function setup(ctx: Plugin.Context) {
                                     resume: false,
                                     metadata: { source: "dcp", kind: "auto-compress" },
                                 })
+                                episode.autoForceCount = triggerNumber
                                 logger.info("DCP auto-triggered compress after repeated nudges", {
                                     sessionID: event.sessionID,
                                     requests: episode.totalRequests,
                                     danger: overDanger,
+                                    escalation: escalation.level,
                                 })
                                 episode.totalRequests = 0
                                 episode.requestsSincePost = 0

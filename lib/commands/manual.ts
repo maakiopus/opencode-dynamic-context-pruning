@@ -48,11 +48,14 @@ function getTriggerPrompt(
 
 // Safety-net trigger for models that ignore context-limit nudges: posted as its
 // own synthetic steer message (like /dcp-compress), so it never overwrites a real
-// user message, and states why compression is being forced.
+// user message, and states why compression is being forced. A model mid-task keeps
+// ignoring it, so `escalation` raises the forcefulness as the ignore count grows and
+// headroom shrinks (see autoTriggerLevel). Level 0 is the base prompt.
 export function buildAutoTriggerPrompt(
     state: SessionState,
     config: PluginConfig,
     overMax = true,
+    escalation: { level: 0 | 1 | 2; ignoredCount: number } = { level: 0, ignoredCount: 0 },
 ): string {
     const compressedBlockGuidance =
         config.compress.mode === "message" ? "" : buildCompressedBlockGuidance(state)
@@ -60,16 +63,29 @@ export function buildAutoTriggerPrompt(
         ? "the context limit has been exceeded and compression has not run yet"
         : "the context is nearly full and compression has not run yet"
 
-    return [
-        "<compress triggered manually>",
+    const sections = [
+        "<compress triggered automatically>",
         `DCP auto-trigger: ${reason}.`,
         "You must now use the compress tool before continuing normal work.",
         "Pick the most significant completed ranges that are safe to compress, preserve all critical details,",
         "and return after compress with a brief explanation of what was compressed.",
-        compressedBlockGuidance,
     ]
-        .filter((section) => section.trim().length > 0)
-        .join("\n\n")
+    if (escalation.level >= 1) {
+        sections.push(
+            `This is auto-compress trigger number ${escalation.ignoredCount} in this ` +
+                `episode and the compress tool has not run yet. Stopping to compress now is more ` +
+                `important than the next step of the current task.`,
+        )
+    }
+    if (escalation.level >= 2) {
+        sections.push(
+            "Context is nearly full. If compression does not run on this turn, the next request may " +
+                "be rejected for exceeding the context window.",
+        )
+    }
+    sections.push(compressedBlockGuidance)
+
+    return sections.filter((section) => section.trim().length > 0).join("\n\n")
 }
 
 export interface ManualCommandContext {
