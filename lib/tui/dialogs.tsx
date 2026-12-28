@@ -481,19 +481,25 @@ export function DcpSettingsDialog(props: {
     const theme = props.api.theme.current
     const [selected, setSelected] = createSignal(0)
     const rows = () => (typeof props.settings === "function" ? props.settings() : props.settings)
-    const [listHeight, setListHeight] = createSignal(1)
     const [contentHeight, setContentHeight] = createSignal(1)
+    const [descHeight, setDescHeight] = createSignal(2)
     let list: ScrollBoxRenderable | undefined
 
+    // Fixed total dialog height: the panel stays centered/static like the
+    // host settings panel. The list flex-grows; a taller description takes
+    // space from the list instead of moving the whole panel.
     function availableHeight() {
         return Math.max(
-            6,
+            10,
             props.api.renderer.height - Math.floor(props.api.renderer.height / 4) - 9,
         )
     }
+    const [dialogHeight, setDialogHeight] = createSignal(availableHeight())
+    // Outer padding (2) + gaps (3) + header (1) + footer box (2) = 8.
+    const viewportHeight = () => Math.max(1, dialogHeight() - descHeight() - 8)
 
     function resizeList() {
-        setListHeight(Math.min(contentHeight(), availableHeight()))
+        setDialogHeight(availableHeight())
     }
 
     props.api.renderer.on("resize", resizeList)
@@ -551,11 +557,11 @@ export function DcpSettingsDialog(props: {
         }
         if (evt.name === "pagedown") {
             evt.preventDefault()
-            list?.scrollBy(Math.max(1, listHeight() - 2))
+            list?.scrollBy(Math.max(1, viewportHeight() - 2))
         }
         if (evt.name === "pageup") {
             evt.preventDefault()
-            list?.scrollBy(-Math.max(1, listHeight() - 2))
+            list?.scrollBy(-Math.max(1, viewportHeight() - 2))
         }
         if (evt.name === "left") {
             evt.preventDefault()
@@ -583,7 +589,15 @@ export function DcpSettingsDialog(props: {
     }
 
     return (
-        <box paddingLeft={3} paddingRight={3} paddingTop={1} paddingBottom={1} gap={1}>
+        <box
+            height={dialogHeight()}
+            flexDirection="column"
+            paddingLeft={3}
+            paddingRight={3}
+            paddingTop={1}
+            paddingBottom={1}
+            gap={1}
+        >
             <box flexDirection="row" justifyContent="space-between">
                 <text fg={theme.text}>Settings</text>
                 <text
@@ -595,9 +609,9 @@ export function DcpSettingsDialog(props: {
                 </text>
             </box>
             <scrollbox
-                height={listHeight()}
+                flexGrow={1}
                 scrollY
-                scrollbarOptions={{ visible: contentHeight() > listHeight() }}
+                scrollbarOptions={{ visible: contentHeight() > viewportHeight() }}
                 ref={(renderable: ScrollBoxRenderable) => {
                     list = renderable
                     renderable.once("destroyed", () => props.api.renderer.off("resize", resizeList))
@@ -607,7 +621,6 @@ export function DcpSettingsDialog(props: {
                     flexDirection="column"
                     onSizeChange={function (this: BoxRenderable) {
                         setContentHeight(this.height)
-                        resizeList()
                     }}
                 >
                     <For each={categories()}>
@@ -705,12 +718,18 @@ export function DcpSettingsDialog(props: {
                     </For>
                 </box>
             </scrollbox>
-            <box paddingTop={1}>
+            <box
+                paddingTop={1}
+                flexShrink={0}
+                onSizeChange={function (this: BoxRenderable) {
+                    setDescHeight(this.height)
+                }}
+            >
                 <text fg={theme.detailText ?? theme.textMuted} wrapMode="word">
                     {active()?.description ?? " "}
                 </text>
             </box>
-            <box paddingTop={1}>
+            <box paddingTop={1} flexShrink={0}>
                 <text fg={theme.detailText ?? theme.textMuted}>
                     ↑↓ navigate · wheel/page up/down scroll · ←/→ change · enter select
                 </text>

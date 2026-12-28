@@ -185,7 +185,7 @@ export async function setup(ctx: Plugin.Context) {
                 id: "mode",
                 title: "Mode",
                 description:
-                    "Global — saved in dcp.jsonc (project file when present, otherwise global), applies to all sessions there. 'range' compresses spans of messages into one summary; 'message' compresses individual messages with priority labels.",
+                    "'range' compresses spans of messages into one summary; 'message' compresses individual messages with priority labels.",
                 category: "Global",
                 kind: "cycle",
                 value: cfg().compressMode,
@@ -203,7 +203,7 @@ export async function setup(ctx: Plugin.Context) {
                 id: "min",
                 title: "Min context limit",
                 description:
-                    "Global — saved in dcp.jsonc (project file when present, otherwise global), applies to all sessions there. At or above this usage DCP starts sending gentle compression reminders. Percentage = share of the model's window.",
+                    "At or above this usage DCP starts sending gentle compression reminders. Percentage = share of the model's window.",
                 category: "Global",
                 kind: "cycle",
                 value: String(cfg().minContextLimit),
@@ -227,7 +227,7 @@ export async function setup(ctx: Plugin.Context) {
                 id: "max",
                 title: "Max context limit",
                 description:
-                    "Global — saved in dcp.jsonc (project file when present, otherwise global), applies to all sessions there. Above this usage DCP sends strong compression reminders every nudge cycle until compression runs. Percentage = share of the model's window.",
+                    "Above this usage DCP sends strong compression reminders every nudge cycle until compression runs. Percentage = share of the model's window.",
                 category: "Global",
                 kind: "cycle",
                 value: String(cfg().maxContextLimit),
@@ -250,7 +250,7 @@ export async function setup(ctx: Plugin.Context) {
                 id: "nudge",
                 title: "Nudge frequency",
                 description:
-                    "Global — saved in dcp.jsonc (project file when present, otherwise global), applies to all sessions there. Messages between strong reminders while over the max limit. 1 = remind on every message.",
+                    "Messages between strong reminders while over the max limit. 1 = remind on every message.",
                 category: "Global",
                 kind: "cycle",
                 value: String(cfg().nudgeFrequency),
