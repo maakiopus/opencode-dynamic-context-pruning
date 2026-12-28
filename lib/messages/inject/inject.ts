@@ -178,6 +178,8 @@ export const injectMessageIds = (
         )
 
         if (message.info.role === "user") {
+            // Intentional (see tests/message-priority.test.ts): tag every text
+            // part so each fragment carries the message reference.
             let injected = false
             for (const part of message.parts) {
                 if (part.type === "text") {

@@ -171,6 +171,15 @@ function findPackageInfo(packageName, importerPath) {
 function packageLooksCommonJs(pkg) {
     if (!pkg) return false
     if (pkg.type === "commonjs") return true
+    // Packages with an `import` exports condition (possibly nested, e.g.
+    // solid-js: exports["."].browser.development.import) load as ESM at
+    // runtime, so a .cjs `main` fallback alone is not CJS-style here.
+    const hasImportCondition = (value) => {
+        if (!value || typeof value !== "object") return false
+        if ("import" in value) return true
+        return Object.values(value).some((entry) => hasImportCondition(entry))
+    }
+    if (hasImportCondition(pkg.exports?.["."])) return false
 
     const main = typeof pkg.main === "string" ? pkg.main : ""
     return /(?:^|\/)(cjs|umd)(?:\/|$)/.test(main) || main.endsWith(".cjs")

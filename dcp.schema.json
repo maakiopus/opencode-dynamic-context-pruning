@@ -16,11 +16,6 @@
             "default": true,
             "description": "Enable or disable the DCP plugin"
         },
-        "autoUpdate": {
-            "type": "boolean",
-            "default": true,
-            "description": "Automatically update npm-installed DCP when a newer npm latest version is available. Version-locked plugin specs are not updated."
-        },
         "debug": {
             "type": "boolean",
             "default": false,
@@ -37,6 +32,11 @@
             "enum": ["chat", "toast"],
             "default": "chat",
             "description": "Where to display notifications (chat message or toast notification)"
+        },
+        "footerIndicator": {
+            "type": "boolean",
+            "default": true,
+            "description": "Warn in the prompt footer while a nudge is active"
         },
         "commands": {
             "type": "object",
@@ -247,6 +247,17 @@
                     "type": "boolean",
                     "default": false,
                     "description": "When enabled, your messages are never lost during compression"
+                },
+                "selfCompress": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Summarize older context automatically when a request would exceed the model context limit"
+                },
+                "selfCompressTailTokens": {
+                    "type": "number",
+                    "default": 50000,
+                    "minimum": 1,
+                    "description": "Tokens of recent context kept verbatim during self-compression"
                 }
             },
             "default": {

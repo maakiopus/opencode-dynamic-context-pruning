@@ -149,7 +149,9 @@ export function Progress(props: {
 }) {
     const width = 32
     const filled =
-        props.total > 0 ? Math.max(0, Math.round((props.value / props.total) * width)) : 0
+        props.total > 0
+            ? Math.min(width, Math.max(0, Math.round((props.value / props.total) * width)))
+            : 0
     const empty = Math.max(0, width - filled)
     return (
         <box flexDirection="column" gap={0}>

@@ -100,7 +100,7 @@ export const appendToTextPart = (part: TextPart, injection: string): boolean => 
     if (!normalizedInjection.trim()) {
         return false
     }
-    if (part.text.includes(normalizedInjection)) {
+    if (part.text.trimEnd().endsWith(normalizedInjection)) {
         return true
     }
 
@@ -123,7 +123,7 @@ export const appendToToolPart = (part: ToolPart, tag: string): boolean => {
     if (part.state?.status !== "completed" || typeof part.state.output !== "string") {
         return false
     }
-    if (part.state.output.includes(tag)) {
+    if (part.state.output.endsWith(tag)) {
         return true
     }
 
@@ -234,7 +234,12 @@ function safeChatFlushEnd(tail: string): number {
 // streamed deltas, so cleaning that one event cleans the reply.
 export function cleanResponsesEvent(json: string) {
     if (!json.includes('"response.output_item.done"')) return json
-    const event = JSON.parse(json)
+    let event: any
+    try {
+        event = JSON.parse(json)
+    } catch {
+        return json
+    }
     if (event.type !== "response.output_item.done" || event.item?.type !== "message") return json
     if (!Array.isArray(event.item.content)) return json
     let last
@@ -265,7 +270,12 @@ export function cleanResponsesStream(body: ReadableStream<Uint8Array>) {
                 controller.enqueue(encoder.encode(out))
             },
             flush(controller) {
-                controller.enqueue(encoder.encode(pending + decoder.decode()))
+                const rest = pending + decoder.decode()
+                if (!rest) return
+                const out = rest.startsWith("data: ")
+                    ? "data: " + cleanResponsesEvent(rest.slice(6))
+                    : rest
+                controller.enqueue(encoder.encode(out))
             },
         }),
     )
@@ -296,12 +306,18 @@ function flushChatTail(
 function cleanChatCompletionsJson(raw: string): string {
     try {
         const data = JSON.parse(raw)
-        const content = data?.choices?.[0]?.message?.content
-        if (typeof content !== "string") return raw
-        const cleaned = cleanEchoedTail(content)
-        if (cleaned === content) return raw
-        data.choices[0].message.content = cleaned
-        return JSON.stringify(data)
+        if (!Array.isArray(data?.choices)) return raw
+        let changed = false
+        for (const choice of data.choices) {
+            const content = choice?.message?.content
+            if (typeof content !== "string") continue
+            const cleaned = cleanEchoedTail(content)
+            if (cleaned !== content) {
+                choice.message.content = cleaned
+                changed = true
+            }
+        }
+        return changed ? JSON.stringify(data) : raw
     } catch {
         return raw
     }
@@ -315,9 +331,22 @@ export function cleanChatCompletionsStream(body: ReadableStream<Uint8Array>) {
     let template: Record<string, any> | null = null
     let choiceIndex = 0
     let sawSse = false
+    let bufferingJson = false
+    let jsonBuffer = ""
 
     const processLine = (line: string): string => {
-        if (!line.startsWith("data: ")) return line + "\n"
+        if (bufferingJson) {
+            jsonBuffer += line + "\n"
+            return ""
+        }
+        if (!line.startsWith("data: ")) {
+            if (!sawSse && line.trimStart().startsWith("{")) {
+                bufferingJson = true
+                jsonBuffer += line + "\n"
+                return ""
+            }
+            return line + "\n"
+        }
         sawSse = true
         const payload = line.slice(6)
         if (payload.trim() === "[DONE]") {
@@ -368,7 +397,11 @@ export function cleanChatCompletionsStream(body: ReadableStream<Uint8Array>) {
             },
             flush(controller) {
                 const rest = pending + decoder.decode()
-                if (!sawSse && rest.trim().startsWith("{")) {
+                if (bufferingJson) {
+                    controller.enqueue(encoder.encode(cleanChatCompletionsJson(jsonBuffer + rest)))
+                    return
+                }
+                if (!sawSse && rest.trimStart().startsWith("{")) {
                     controller.enqueue(encoder.encode(cleanChatCompletionsJson(rest)))
                     return
                 }

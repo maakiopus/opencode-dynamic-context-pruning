@@ -4,7 +4,13 @@ import type { CompressionMode } from "../state/types"
 import { AssistantMessage } from "@opencode-ai/sdk/v2"
 import { countAllMessageTokens, countTokens, getCurrentTokenUsage } from "../token-utils"
 import { isIgnoredUserMessage } from "../messages/query"
-import { allocateBlockId, allocateRunId, applyCompressionState } from "./state"
+import { isMessageCompacted } from "../state/utils"
+import {
+    allocateBlockId,
+    allocateRunId,
+    applyCompressionState,
+    wrapCompressedSummary,
+} from "./state"
 import { buildSearchContext, resolveSelection } from "./search"
 import type { BoundaryReference, CompressionStateInput, SelectionResolution } from "./types"
 
@@ -255,8 +261,11 @@ function buildSelection(
 // anchored to message IDs, so /dcp decompress can restore them later.
 export async function selfCompressOverLimit(deps: SelfCompressDeps): Promise<SelfCompressResult> {
     const { state, logger, messages, tailTokens, mode, generateText } = deps
+    const activeMessages = messages.filter(
+        (message) => message && !isMessageCompacted(state, message),
+    )
     const effectiveTailTokens = clampTailTokens(tailTokens, state.modelContextLimit)
-    const tailStartIndex = findTailStartIndex(messages, effectiveTailTokens)
+    const tailStartIndex = findTailStartIndex(activeMessages, effectiveTailTokens)
     if (tailStartIndex <= 0) {
         logger.debug("DCP self-compress skipped: no older context above the tail", {
             tailStartIndex,
@@ -265,7 +274,7 @@ export async function selfCompressOverLimit(deps: SelfCompressDeps): Promise<Sel
     }
 
     const chunkTokens = selfCompressChunkTokens(state.modelContextLimit)
-    const chunks = chunkOlderMessages(messages, tailStartIndex, chunkTokens)
+    const chunks = chunkOlderMessages(activeMessages, tailStartIndex, chunkTokens)
     if (chunks.length === 0) {
         return { blocksCreated: 0, compressedTokens: 0 }
     }
@@ -275,13 +284,13 @@ export async function selfCompressOverLimit(deps: SelfCompressDeps): Promise<Sel
     let compressedTokens = 0
 
     for (const chunk of chunks) {
-        const chunkMessages = messages.slice(chunk.startIndex, chunk.endIndex + 1)
+        const chunkMessages = activeMessages.slice(chunk.startIndex, chunk.endIndex + 1)
         const serialized = serializeMessagesForSummary(chunkMessages)
         if (serialized.length === 0) continue
 
         let selection: SelectionResolution
         try {
-            selection = buildSelection(state, messages, chunk.startIndex, chunk.endIndex)
+            selection = buildSelection(state, activeMessages, chunk.startIndex, chunk.endIndex)
         } catch (error) {
             logger.warn("DCP self-compress: failed to resolve chunk selection", {
                 error: error instanceof Error ? error.message : String(error),
@@ -302,7 +311,12 @@ export async function selfCompressOverLimit(deps: SelfCompressDeps): Promise<Sel
         if (trimmed.length === 0) continue
 
         const blockId = allocateBlockId(state)
-        const anchorMessageId = chunkMessages[0]?.info.id ?? ""
+        const anchorMessageId = selection.messageIds[0] ?? chunkMessages[0]?.info.id ?? ""
+        const endMessageId =
+            selection.messageIds[selection.messageIds.length - 1] ??
+            chunkMessages[chunkMessages.length - 1]?.info.id ??
+            anchorMessageId
+        const wrappedSummary = wrapCompressedSummary(blockId, trimmed, state.idFormat)
         const chunkTokensTotal = selection.messageIds.reduce(
             (sum, id) => sum + (selection.messageTokenById.get(id) ?? 0),
             0,
@@ -310,12 +324,12 @@ export async function selfCompressOverLimit(deps: SelfCompressDeps): Promise<Sel
         const input: CompressionStateInput = {
             topic: deriveChunkTopic(chunkMessages),
             batchTopic: "over-limit self-compression",
-            startId: chunkMessages[0]?.info.id ?? "",
-            endId: chunkMessages[chunkMessages.length - 1]?.info.id ?? "",
+            startId: anchorMessageId,
+            endId: endMessageId,
             mode,
             runId,
             compressMessageId: anchorMessageId,
-            summaryTokens: countTokens(trimmed),
+            summaryTokens: countTokens(wrappedSummary),
         }
         applyCompressionState(
             state,
@@ -323,7 +337,7 @@ export async function selfCompressOverLimit(deps: SelfCompressDeps): Promise<Sel
             selection,
             anchorMessageId,
             blockId,
-            trimmed,
+            wrappedSummary,
             selection.requiredBlockIds,
         )
         blocksCreated += 1

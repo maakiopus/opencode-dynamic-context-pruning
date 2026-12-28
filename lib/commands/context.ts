@@ -230,8 +230,8 @@ export function analyzeContextTokens(state: SessionState, messages: WithParts[])
 
 function createBar(value: number, maxValue: number, width: number, char: string = "█"): string {
     if (maxValue === 0) return ""
-    const filled = Math.round((value / maxValue) * width)
-    const bar = char.repeat(Math.max(0, filled))
+    const filled = Math.min(width, Math.max(0, Math.round((value / maxValue) * width)))
+    const bar = char.repeat(filled)
     return bar
 }
 
@@ -279,9 +279,11 @@ export function formatContextMessage(breakdown: TokenBreakdown): string {
         if (breakdown.prunedToolCount > 0) pruned.push(`${breakdown.prunedToolCount} tools`)
         if (breakdown.prunedMessageCount > 0)
             pruned.push(`${breakdown.prunedMessageCount} messages`)
-        lines.push(
-            `  Pruned:          ${pruned.join(", ")} (~${formatTokenCount(breakdown.prunedTokens)})`,
-        )
+        const prunedSummary =
+            pruned.length > 0
+                ? `${pruned.join(", ")} (~${formatTokenCount(breakdown.prunedTokens)})`
+                : `~${formatTokenCount(breakdown.prunedTokens)}`
+        lines.push(`  Pruned:          ${prunedSummary}`)
         lines.push(`  Current context: ~${formatTokenCount(breakdown.total)}`)
         lines.push(`  Without DCP:     ~${formatTokenCount(withoutPruning)}`)
     } else {

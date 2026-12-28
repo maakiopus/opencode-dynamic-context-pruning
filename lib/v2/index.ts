@@ -74,7 +74,7 @@ export async function setup(ctx: Plugin.Context) {
     if (!config.enabled) {
         await ctx.rpc.register(
             { ...rpc, methods: { status: rpc.methods.status } },
-            { status: async () => ({ enabled: false }) },
+            { status: async () => ({ enabled: false, commands: false }) },
         )
         return
     }
@@ -286,7 +286,12 @@ export async function setup(ctx: Plugin.Context) {
     // so the reply is cleaned on the wire for both Responses and Chat Completions streams.
     await ctx.session.hook("http.response", (event) => {
         if (!event.response.body) return
-        const pathname = new URL(event.request.url).pathname
+        let pathname: string
+        try {
+            pathname = new URL(event.request.url).pathname
+        } catch {
+            return
+        }
         if (pathname.endsWith("/responses")) {
             event.response = new Response(cleanResponsesStream(event.response.body), event.response)
             return
@@ -586,8 +591,9 @@ export async function setup(ctx: Plugin.Context) {
             (config.compress.mode === "message"
                 ? createCompressMessageTool
                 : createCompressRangeTool)({ client, state, logger, config, prompts })
-        const definition = define(createSessionState("compact"))
-        await ctx.tool.transform((editor) =>
+        await ctx.tool.transform((editor) => {
+            const definition = define(createSessionState("compact"))
+            if (editor.get("compress")) editor.remove("compress")
             editor.add({
                 name: "compress",
                 description: definition.description,
@@ -642,8 +648,8 @@ export async function setup(ctx: Plugin.Context) {
                         // public return type also permits unrelated attachment results.
                         return { content: content as string }
                     }),
-            }),
-        )
+            })
+        })
     }
     if (config.commands.enabled)
         await ctx.command.transform((editor) => {
@@ -669,15 +675,16 @@ export async function setup(ctx: Plugin.Context) {
                                 return
                             }
                         }
-                        const prompt = await serial(invocation.sessionID, async () => {
+                        const trigger = await serial(invocation.sessionID, async () => {
                             const { state } = await load(invocation.sessionID)
                             const permission =
                                 state.compressPermission ?? config.compress.permission
-                            if (
-                                name === "dcp-compress" ||
-                                invocation.prompt.text.trim().split(/\s+/)[0] === "compress"
-                            )
-                                allowed(state)
+                            const subcommand = invocation.prompt.text
+                                .trim()
+                                .split(/\s+/)[0]
+                                ?.toLowerCase()
+                            if (name === "dcp-compress" || subcommand === "compress") allowed(state)
+                            const previousManualMode = state.manualMode
                             const output = { parts: [] }
                             await createCommandExecuteHandler(
                                 client,
@@ -696,41 +703,68 @@ export async function setup(ctx: Plugin.Context) {
                             )
                             state.compressPermission = permission
                             const pending = state.pendingManualTrigger
-                            if (!pending) return
-                            allowed(state)
+                            if (!pending) return undefined
+                            try {
+                                allowed(state)
+                            } catch (error) {
+                                state.manualMode = previousManualMode
+                                state.pendingManualTrigger = null
+                                throw error
+                            }
                             state.pendingManualTrigger = null
-                            return pending.prompt
+                            return { prompt: pending.prompt, previousManualMode }
                         })
-                        if (prompt) {
+                        if (trigger) {
                             const rawArgs = invocation.prompt.text.trim()
                             const label = rawArgs
                                 ? `DCP compress triggered manually · ${rawArgs}`
                                 : "DCP compress triggered manually"
                             // Force steer+resume so manual compress starts immediately
                             // instead of waiting behind an idle/queued boundary.
-                            await ctx.session.synthetic({
-                                sessionID: invocation.sessionID,
-                                text: prompt,
-                                description: label,
-                                delivery: "steer",
-                                resume: true,
-                                metadata: { source: "dcp", kind: "manual-compress" },
-                            })
+                            try {
+                                await ctx.session.synthetic({
+                                    sessionID: invocation.sessionID,
+                                    text: trigger.prompt,
+                                    description: label,
+                                    delivery: "steer",
+                                    resume: true,
+                                    metadata: { source: "dcp", kind: "manual-compress" },
+                                })
+                            } catch (error) {
+                                await serial(invocation.sessionID, async () => {
+                                    const state = sessions.get(invocation.sessionID)
+                                    if (state && state.manualMode === "compress-pending") {
+                                        state.manualMode = trigger.previousManualMode
+                                    }
+                                })
+                                throw error
+                            }
                         }
                     },
                 })
         })
+    const isValidContextLimit = (value: number | string): value is number | `${number}%` => {
+        if (typeof value === "number") return Number.isFinite(value) && value >= 0
+        return /^\d+(?:\.\d+)?%$/.test(value)
+    }
+
     const registration = await ctx.rpc.register(rpc, {
-        status: async () => ({ enabled: config.commands.enabled }),
+        status: async () => ({ enabled: true, commands: config.commands.enabled }),
         snapshot: ({ sessionID }) =>
             serial(sessionID, async () => {
                 const { state, messages } = await load(sessionID)
                 syncCompressionBlocks(state, logger, messages)
+                const subagentBlocked = state.isSubAgent && !config.experimental.allowSubAgents
+                const permissionBlocked = state.compressPermission === "deny"
+                const blockedReason = subagentBlocked
+                    ? "Compression is disabled in subagents."
+                    : permissionBlocked
+                      ? "Compression is denied by permissions."
+                      : undefined
                 return {
                     manualMode: !!state.manualMode,
-                    canCompress:
-                        state.compressPermission !== "deny" &&
-                        (!state.isSubAgent || config.experimental.allowSubAgents),
+                    canCompress: !subagentBlocked && !permissionBlocked,
+                    blockedReason,
                     context: analyzeContextTokens(state, messages),
                     stats: await buildStatsReport(state, logger),
                     settings: {
@@ -754,6 +788,47 @@ export async function setup(ctx: Plugin.Context) {
             }),
         configure: ({ sessionID, ...patch }) =>
             serial(sessionID, async () => {
+                // Reject min > max before mutating anything. Only same-kind
+                // values (both numbers or both percents) are comparable here.
+                const nextMin =
+                    patch.minContextLimit !== undefined &&
+                    isValidContextLimit(patch.minContextLimit)
+                        ? patch.minContextLimit
+                        : config.compress.minContextLimit
+                const nextMax =
+                    patch.maxContextLimit !== undefined &&
+                    isValidContextLimit(patch.maxContextLimit)
+                        ? patch.maxContextLimit
+                        : config.compress.maxContextLimit
+                if (
+                    patch.minContextLimit !== undefined &&
+                    !isValidContextLimit(patch.minContextLimit)
+                ) {
+                    throw new Error(
+                        `Invalid minContextLimit: ${JSON.stringify(patch.minContextLimit)}`,
+                    )
+                }
+                if (
+                    patch.maxContextLimit !== undefined &&
+                    !isValidContextLimit(patch.maxContextLimit)
+                ) {
+                    throw new Error(
+                        `Invalid maxContextLimit: ${JSON.stringify(patch.maxContextLimit)}`,
+                    )
+                }
+                // Resolve percents against the cached model window when known,
+                // so mixed number/percent pairs are comparable too.
+                const modelLimit = sessions.get(sessionID)?.modelContextLimit
+                const resolveLimit = (value: number | `${number}%`): number | undefined => {
+                    if (typeof value === "number") return value
+                    if (!modelLimit) return undefined
+                    return (parseFloat(value) / 100) * modelLimit
+                }
+                const minTokens = resolveLimit(nextMin)
+                const maxTokens = resolveLimit(nextMax)
+                if (minTokens !== undefined && maxTokens !== undefined && minTokens > maxTokens) {
+                    throw new Error("minContextLimit must not exceed maxContextLimit")
+                }
                 if (patch.showCompression !== undefined)
                     config.compress.showCompression = patch.showCompression
                 if (patch.protectUserMessages !== undefined)
@@ -765,13 +840,40 @@ export async function setup(ctx: Plugin.Context) {
                     // Clear any reminder already shown in the prompt footer.
                     if (!patch.footerIndicator) await emitNudge?.(sessionID, null, false)
                 }
-                if (patch.mode !== undefined) config.compress.mode = patch.mode
-                if (patch.minContextLimit !== undefined)
-                    config.compress.minContextLimit = patch.minContextLimit as number | `${number}%`
-                if (patch.maxContextLimit !== undefined)
-                    config.compress.maxContextLimit = patch.maxContextLimit as number | `${number}%`
-                if (patch.nudgeFrequency !== undefined && patch.nudgeFrequency >= 1)
+                if (
+                    patch.minContextLimit !== undefined &&
+                    isValidContextLimit(patch.minContextLimit)
+                )
+                    config.compress.minContextLimit = patch.minContextLimit
+                if (
+                    patch.maxContextLimit !== undefined &&
+                    isValidContextLimit(patch.maxContextLimit)
+                )
+                    config.compress.maxContextLimit = patch.maxContextLimit
+                if (
+                    patch.nudgeFrequency !== undefined &&
+                    Number.isFinite(patch.nudgeFrequency) &&
+                    patch.nudgeFrequency >= 1
+                )
                     config.compress.nudgeFrequency = Math.round(patch.nudgeFrequency)
+                if (patch.mode !== undefined && patch.mode !== config.compress.mode) {
+                    const previousMode = config.compress.mode
+                    config.compress.mode = patch.mode
+                    if (config.compress.permission !== "deny") {
+                        try {
+                            await ctx.tool.reload()
+                        } catch (error) {
+                            // Executor already follows config.compress.mode; if the
+                            // advertised schema cannot be reloaded, roll back so the
+                            // model-facing schema and executor stay in sync.
+                            config.compress.mode = previousMode
+                            logger.warn("Failed to reload compress tool after mode switch", {
+                                error: error instanceof Error ? error.message : String(error),
+                            })
+                            throw error
+                        }
+                    }
+                }
                 return {}
             }),
     })

@@ -19,20 +19,23 @@ export interface HelpCommandContext {
     messages: WithParts[]
 }
 
-const TUI_COMMANDS: [string, string][] = [
-    ["DCP Context", "Show token usage breakdown for current session"],
-    ["DCP Stats", "Show DCP pruning statistics"],
-    ["DCP Help", "Show this help in a modal"],
+const DCP_COMMANDS: [string, string][] = [
+    ["/dcp", "Open the DCP panel"],
+    ["/dcp context", "Show token usage breakdown for current session"],
+    ["/dcp stats", "Show DCP pruning statistics"],
+    ["/dcp sweep [n]", "Prune tools since the previous user message (or last n tools)"],
+    ["/dcp manual [on|off]", "Toggle or set manual mode"],
+    ["/dcp decompress <n>", "Restore selected compression"],
+    ["/dcp recompress <n>", "Re-apply a user-decompressed compression"],
+    ["/dcp help", "Show this help"],
 ]
 
 const TOOL_COMMANDS: Record<string, [string, string]> = {
     compress: ["/dcp-compress [focus]", "Trigger manual compress tool execution"],
-    decompress: ["/dcp decompress <n>", "Restore selected compression"],
-    recompress: ["/dcp recompress <n>", "Re-apply a user-decompressed compression"],
 }
 
 function getVisibleCommands(state: SessionState, config: PluginConfig): [string, string][] {
-    const commands = [...TUI_COMMANDS]
+    const commands = [...DCP_COMMANDS]
 
     if (compressPermission(state, config) !== "deny") {
         commands.push(TOOL_COMMANDS.compress)
@@ -52,7 +55,7 @@ export function formatHelpMessage(state: SessionState, config: PluginConfig): st
     lines.push("")
     lines.push(`  ${"Manual mode:".padEnd(colWidth)}${state.manualMode ? "ON" : "OFF"}`)
     lines.push("")
-    lines.push("  Open the command palette for DCP modal commands.")
+    lines.push("  Use /dcp to open the DCP panel.")
     lines.push("  Use /dcp-compress [focus] when you want DCP to ask the model to run compression.")
     lines.push("")
     for (const [cmd, desc] of commands) {

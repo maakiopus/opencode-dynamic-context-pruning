@@ -16,16 +16,18 @@ import { panelTheme } from "./theme"
 export async function setup(ctx: Plugin.Context) {
     const client = ctx.client.rpc(rpc)
     const options = () => ({ location: ctx.location ?? ctx.data.location.default() })
-    async function commandsEnabled() {
+    async function pluginStatus(): Promise<{ enabled: boolean; commands: boolean }> {
         try {
-            return (await client.status({}, options())).enabled
+            const res = await client.status({}, options())
+            return { enabled: res.enabled, commands: res.commands ?? res.enabled }
         } catch {
             // A live plugin reload can reconcile the TUI before the server
             // registers this RPC; keep the UI registered for when it is ready.
-            return true
+            return { enabled: true, commands: true }
         }
     }
-    if (!(await commandsEnabled())) return
+    const status = await pluginStatus()
+    if (!status.enabled) return
     const api: ViewApi = {
         renderer: ctx.renderer,
         theme: {
@@ -71,32 +73,44 @@ export async function setup(ctx: Plugin.Context) {
                 showMedium(() => <StatsDialog api={api} report={data.stats} onBack={back} />)
                 return
             }
-            await openSettings(sessionID)
+            openSettings(sessionID, data)
         } catch (cause) {
             error(cause)
         }
     }
+    function formatError(cause: unknown): string {
+        return cause instanceof Error
+            ? cause.message
+            : typeof cause === "object" && cause && "message" in cause
+              ? String(cause.message)
+              : String(cause)
+    }
     function error(cause: unknown) {
-        const message =
-            cause instanceof Error
-                ? cause.message
-                : typeof cause === "object" && cause && "message" in cause
-                  ? String(cause.message)
-                  : String(cause)
-        show(() => <StatusDialog api={api} title="DCP" eyebrow="DCP Error" message={message} />)
+        show(() => (
+            <StatusDialog api={api} title="DCP" eyebrow="DCP Error" message={formatError(cause)} />
+        ))
+    }
+    function errorToast(cause: unknown) {
+        toast({
+            title: "DCP Error",
+            message: formatError(cause),
+            variant: "error",
+            duration: 5000,
+        })
     }
     function presets(current: string, list: string[]): string[] {
         return list.includes(current) ? list : [current, ...list]
     }
-    async function openSettings(sessionID: string) {
-        const snap = await client.snapshot({ sessionID }, options())
+    type Snapshot = Awaited<ReturnType<typeof client.snapshot>>
+    function openSettings(sessionID: string, snap: Snapshot) {
         const [manual, setManual] = createSignal(snap.manualMode)
         const [cfg, setCfg] = createSignal(snap.settings)
         const settings = (): DcpSetting[] => [
             {
                 id: "manual",
                 title: "Manual mode",
-                description: "Require /dcp-compress to trigger compression manually",
+                description:
+                    "Require /dcp-compress to trigger compression manually (saved per session)",
                 category: "Session",
                 kind: "toggle",
                 value: manual(),
@@ -104,69 +118,69 @@ export async function setup(ctx: Plugin.Context) {
                     void client
                         .manual({ sessionID, enabled: v }, options())
                         .then(() => setManual(v))
-                        .catch(error)
+                        .catch(errorToast)
                 },
             },
             {
                 id: "showCompression",
                 title: "Show compression summaries",
-                description: "Show compression summaries in DCP notices",
-                category: "Session",
+                description: "Show compression summaries in DCP notices (runtime)",
+                category: "Runtime",
                 kind: "toggle",
                 value: cfg().showCompression,
                 onChange: (v) => {
                     void client
                         .configure({ sessionID, showCompression: v }, options())
                         .then(() => setCfg((s) => ({ ...s, showCompression: v })))
-                        .catch(error)
+                        .catch(errorToast)
                 },
             },
             {
                 id: "protectUserMessages",
                 title: "Protect user messages",
-                description: "Never compress user prompt messages",
-                category: "Session",
+                description: "Never compress user prompt messages (runtime)",
+                category: "Runtime",
                 kind: "toggle",
                 value: cfg().protectUserMessages,
                 onChange: (v) => {
                     void client
                         .configure({ sessionID, protectUserMessages: v }, options())
                         .then(() => setCfg((s) => ({ ...s, protectUserMessages: v })))
-                        .catch(error)
+                        .catch(errorToast)
                 },
             },
             {
                 id: "turnProtection",
                 title: "Turn protection",
-                description: "Keep recent turns from being compressed",
-                category: "Session",
+                description: "Keep recent turns from being compressed (runtime)",
+                category: "Runtime",
                 kind: "toggle",
                 value: cfg().turnProtection,
                 onChange: (v) => {
                     void client
                         .configure({ sessionID, turnProtection: v }, options())
                         .then(() => setCfg((s) => ({ ...s, turnProtection: v })))
-                        .catch(error)
+                        .catch(errorToast)
                 },
             },
             {
                 id: "footerIndicator",
                 title: "Footer indicator",
-                description: "Warn in the prompt footer while a nudge is active",
-                category: "Session",
+                description: "Warn in the prompt footer while a nudge is active (runtime)",
+                category: "Runtime",
                 kind: "toggle",
                 value: cfg().footerIndicator,
                 onChange: (v) => {
                     void client
                         .configure({ sessionID, footerIndicator: v }, options())
                         .then(() => setCfg((s) => ({ ...s, footerIndicator: v })))
-                        .catch(error)
+                        .catch(errorToast)
                 },
             },
             {
                 id: "mode",
                 title: "Mode",
-                description: "range spans or message-by-message compression",
+                description: "range spans or message-by-message compression (runtime)",
                 category: "Compression",
                 kind: "cycle",
                 value: cfg().compressMode,
@@ -177,13 +191,13 @@ export async function setup(ctx: Plugin.Context) {
                         .then(() =>
                             setCfg((s) => ({ ...s, compressMode: v as "range" | "message" })),
                         )
-                        .catch(error)
+                        .catch(errorToast)
                 },
             },
             {
                 id: "min",
                 title: "Min context limit",
-                description: "Token threshold where compression reminders start",
+                description: "Token threshold where compression reminders start (runtime)",
                 category: "Compression",
                 kind: "cycle",
                 value: String(cfg().minContextLimit),
@@ -192,13 +206,13 @@ export async function setup(ctx: Plugin.Context) {
                     void client
                         .configure({ sessionID, minContextLimit: v }, options())
                         .then(() => setCfg((s) => ({ ...s, minContextLimit: v })))
-                        .catch(error)
+                        .catch(errorToast)
                 },
             },
             {
                 id: "max",
                 title: "Max context limit",
-                description: "Token threshold for strong compression reminders",
+                description: "Token threshold for strong compression reminders (runtime)",
                 category: "Compression",
                 kind: "cycle",
                 value: String(cfg().maxContextLimit),
@@ -207,13 +221,13 @@ export async function setup(ctx: Plugin.Context) {
                     void client
                         .configure({ sessionID, maxContextLimit: v }, options())
                         .then(() => setCfg((s) => ({ ...s, maxContextLimit: v })))
-                        .catch(error)
+                        .catch(errorToast)
                 },
             },
             {
                 id: "nudge",
                 title: "Nudge frequency",
-                description: "Messages between context-limit reminders",
+                description: "Messages between context-limit reminders (runtime)",
                 category: "Compression",
                 kind: "cycle",
                 value: String(cfg().nudgeFrequency),
@@ -222,7 +236,7 @@ export async function setup(ctx: Plugin.Context) {
                     void client
                         .configure({ sessionID, nudgeFrequency: Number(v) }, options())
                         .then(() => setCfg((s) => ({ ...s, nudgeFrequency: Number(v) })))
-                        .catch(error)
+                        .catch(errorToast)
                 },
             },
             {
@@ -310,6 +324,10 @@ export async function setup(ctx: Plugin.Context) {
     }
     // `/dcp` is a server command; the server emits `panel` for a bare invocation.
     // Keeping a TUI slash command as well would list `/dcp` twice in prompt autocomplete.
+    // Footer indicator and notify toasts are command-independent and stay
+    // registered when commands are disabled; only the palette entry below is
+    // gated. The server emits `panel` only from its commands-enabled handler,
+    // so this listener needs no gate.
     const unsubscribers = [
         client.events.on("panel", (event) => {
             const route = ctx.ui.router.current()
@@ -335,27 +353,30 @@ export async function setup(ctx: Plugin.Context) {
         append: "prompt.footer.status",
         render: ({ sessionID }) => <ReminderStatus sessionID={sessionID} />,
     })
-    ctx.ui.slot({
-        append: "app",
-        render() {
-            ctx.keymap.layer(() => ({
-                mode: "global",
-                commands: [
-                    {
-                        id: "dcp.panel",
-                        title: "DCP",
-                        description: "Open DCP panel",
-                        group: "DCP",
-                        palette: true,
-                        run: () => open(),
-                    },
-                ],
-            }))
-            return null
-        },
-    })
+    const unregisterApp = status.commands
+        ? ctx.ui.slot({
+              append: "app",
+              render() {
+                  ctx.keymap.layer(() => ({
+                      mode: "global",
+                      commands: [
+                          {
+                              id: "dcp.panel",
+                              title: "DCP",
+                              description: "Open DCP panel",
+                              group: "DCP",
+                              palette: true,
+                              run: () => open(),
+                          },
+                      ],
+                  }))
+                  return null
+              },
+          })
+        : undefined
     return () => {
         unregisterFooter()
+        unregisterApp?.()
         for (const unsubscribe of unsubscribers) unsubscribe()
     }
 }

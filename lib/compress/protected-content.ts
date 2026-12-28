@@ -32,11 +32,14 @@ export function appendProtectedUserMessages(
         if (isIgnoredUserMessage(message)) continue
 
         const parts = Array.isArray(message.parts) ? message.parts : []
+        const textParts: string[] = []
         for (const part of parts) {
             if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
-                userTexts.push(part.text)
-                break
+                textParts.push(part.text)
             }
+        }
+        if (textParts.length > 0) {
+            userTexts.push(textParts.join("\n\n"))
         }
     }
 

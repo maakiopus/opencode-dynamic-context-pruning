@@ -36,6 +36,9 @@ function DetailFrame(props: {
         const height = props.api.renderer.height
         return Math.max(8, height - Math.floor(height / 4) - 8)
     }
+    const [scrollHeight, setScrollHeight] = createSignal(available())
+    const onResize = () => setScrollHeight(available())
+    props.api.renderer.on("resize", onResize)
     useKeyboard((evt) => {
         if (evt.name === "backspace" || evt.name === "left") {
             evt.preventDefault()
@@ -72,11 +75,12 @@ function DetailFrame(props: {
                 </text>
             </box>
             <scrollbox
-                height={available()}
+                height={scrollHeight()}
                 scrollY
                 scrollbarOptions={{ visible: false }}
                 ref={(r: ScrollBoxRenderable) => {
                     scroll = r
+                    r.once("destroyed", () => props.api.renderer.off("resize", onResize))
                 }}
             >
                 <box flexDirection="column">{props.children}</box>
@@ -131,9 +135,11 @@ function DetailRow(props: { api: ViewApi; label: string; value: string; hint?: s
 
 function DetailProgress(props: { api: ViewApi; label: string; value: number; total: number }) {
     const theme = props.api.theme.current
-    const width = 48
+    const width = 36
     const filled =
-        props.total > 0 ? Math.max(0, Math.round((props.value / props.total) * width)) : 0
+        props.total > 0
+            ? Math.min(width, Math.max(0, Math.round((props.value / props.total) * width)))
+            : 0
     const empty = Math.max(0, width - filled)
     return (
         <box flexDirection="column">
@@ -395,7 +401,7 @@ function ToggleRow(props: {
 }) {
     const theme = props.api.theme.current
     const enabled = props.enabled
-    const track = enabled ? theme.success : theme.error
+    const track = enabled ? theme.success : theme.textMuted
     return (
         <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1}>
             <box width={28}>
@@ -497,9 +503,15 @@ export function DcpSettingsDialog(props: {
     }
 
     function move(dir: -1 | 1) {
-        const total = rows().length
+        const items = rows()
+        const total = items.length
         if (total === 0) return
-        setSelected((i) => (i + dir + total) % total)
+        const nextIndex = (selected() + dir + total) % total
+        setSelected(nextIndex)
+        const nextRow = items[nextIndex]
+        if (nextRow) {
+            list?.scrollChildIntoView(`dcp-setting-${nextRow.id}`)
+        }
     }
 
     function applyRow(row: DcpSetting, dir?: -1 | 1) {
@@ -577,7 +589,7 @@ export function DcpSettingsDialog(props: {
             <scrollbox
                 height={listHeight()}
                 scrollY
-                scrollbarOptions={{ visible: false }}
+                scrollbarOptions={{ visible: contentHeight() > listHeight() }}
                 ref={(renderable: ScrollBoxRenderable) => {
                     list = renderable
                     renderable.once("destroyed", () => props.api.renderer.off("resize", resizeList))
@@ -627,6 +639,7 @@ export function DcpSettingsDialog(props: {
                                                 : theme.textMuted
                                         return (
                                             <box
+                                                id={`dcp-setting-${item.row.id}`}
                                                 flexDirection="row"
                                                 onMouseUp={() => {
                                                     setSelected(item.index)

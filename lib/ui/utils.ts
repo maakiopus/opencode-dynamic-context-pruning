@@ -5,23 +5,25 @@ import { isIgnoredUserMessage } from "../messages/query"
 function extractParameterKey(tool: string, parameters: any): string {
     if (!parameters) return ""
 
-    if (tool === "read" && parameters.filePath) {
+    const filePath = parameters.filePath ?? parameters.path
+
+    if (tool === "read" && filePath) {
         const offset = parameters.offset
         const limit = parameters.limit
         if (offset !== undefined && limit !== undefined) {
-            return `${parameters.filePath} (lines ${offset}-${offset + limit})`
+            return `${filePath} (lines ${offset}-${offset + limit})`
         }
         if (offset !== undefined) {
-            return `${parameters.filePath} (lines ${offset}+)`
+            return `${filePath} (lines ${offset}+)`
         }
         if (limit !== undefined) {
-            return `${parameters.filePath} (lines 0-${limit})`
+            return `${filePath} (lines 0-${limit})`
         }
-        return parameters.filePath
+        return filePath
     }
 
-    if ((tool === "write" || tool === "edit" || tool === "multiedit") && parameters.filePath) {
-        return parameters.filePath
+    if ((tool === "write" || tool === "edit" || tool === "multiedit") && filePath) {
+        return filePath
     }
 
     if (tool === "apply_patch" && typeof parameters.patchText === "string") {

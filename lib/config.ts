@@ -69,7 +69,6 @@ export interface ExperimentalConfig {
 
 export interface PluginConfig {
     enabled: boolean
-    autoUpdate: boolean
     debug: boolean
     pruneNotification: "off" | "minimal" | "detailed"
     pruneNotificationType: "chat" | "toast"
@@ -106,7 +105,6 @@ const COMPRESS_DEFAULT_PROTECTED_TOOLS = ["task", "skill", "todowrite", "todorea
 export const VALID_CONFIG_KEYS = new Set([
     "$schema",
     "enabled",
-    "autoUpdate",
     "debug",
     "showUpdateToasts",
     "pruneNotification",
@@ -186,10 +184,6 @@ export function validateConfigTypes(config: Record<string, any>): ValidationErro
 
     if (config.enabled !== undefined && typeof config.enabled !== "boolean") {
         errors.push({ key: "enabled", expected: "boolean", actual: typeof config.enabled })
-    }
-
-    if (config.autoUpdate !== undefined && typeof config.autoUpdate !== "boolean") {
-        errors.push({ key: "autoUpdate", expected: "boolean", actual: typeof config.autoUpdate })
     }
 
     if (config.debug !== undefined && typeof config.debug !== "boolean") {
@@ -514,7 +508,7 @@ export function validateConfigTypes(config: Record<string, any>): ValidationErro
                 actualValue: unknown = value,
             ): void => {
                 const isValidNumber = typeof value === "number"
-                const isPercentString = typeof value === "string" && value.endsWith("%")
+                const isPercentString = typeof value === "string" && /^\d+(?:\.\d+)?%$/.test(value)
 
                 if (!isValidNumber && !isPercentString) {
                     errors.push({
@@ -709,7 +703,6 @@ function showConfigWarnings(
 
 const defaultConfig: PluginConfig = {
     enabled: true,
-    autoUpdate: true,
     debug: false,
     pruneNotification: "detailed",
     pruneNotificationType: "chat",
@@ -770,8 +763,12 @@ function findOpencodeDir(startDir: string): string | null {
     let current = startDir
     while (current !== "/") {
         const candidate = join(current, ".opencode")
-        if (existsSync(candidate) && statSync(candidate).isDirectory()) {
-            return candidate
+        try {
+            if (existsSync(candidate) && statSync(candidate).isDirectory()) {
+                return candidate
+            }
+        } catch {
+            // Race/permissions: skip this candidate and keep walking up.
         }
         const parent = dirname(current)
         if (parent === current) {
@@ -823,15 +820,19 @@ function getConfigPaths(ctx?: ConfigContext): {
 }
 
 function createDefaultConfig(): void {
-    if (!existsSync(GLOBAL_CONFIG_DIR)) {
-        mkdirSync(GLOBAL_CONFIG_DIR, { recursive: true })
-    }
+    try {
+        if (!existsSync(GLOBAL_CONFIG_DIR)) {
+            mkdirSync(GLOBAL_CONFIG_DIR, { recursive: true })
+        }
 
-    const configContent = `{
+        const configContent = `{
   "$schema": "https://raw.githubusercontent.com/Opencode-DCP/opencode-dynamic-context-pruning/master/dcp.schema.json"
 }
 `
-    writeFileSync(GLOBAL_CONFIG_PATH_JSONC, configContent, "utf-8")
+        writeFileSync(GLOBAL_CONFIG_PATH_JSONC, configContent, "utf-8")
+    } catch {
+        // Read-only config dir: run with defaults instead of crashing startup.
+    }
 }
 
 interface ConfigLoadResult {
@@ -904,8 +905,8 @@ function mergeCompress(
         summaryBuffer: override.summaryBuffer ?? base.summaryBuffer,
         maxContextLimit: override.maxContextLimit ?? base.maxContextLimit,
         minContextLimit: override.minContextLimit ?? base.minContextLimit,
-        modelMaxLimits: override.modelMaxLimits ?? base.modelMaxLimits,
-        modelMinLimits: override.modelMinLimits ?? base.modelMinLimits,
+        modelMaxLimits: { ...base.modelMaxLimits, ...override.modelMaxLimits },
+        modelMinLimits: { ...base.modelMinLimits, ...override.modelMinLimits },
         nudgeFrequency: override.nudgeFrequency ?? base.nudgeFrequency,
         iterationNudgeThreshold: override.iterationNudgeThreshold ?? base.iterationNudgeThreshold,
         nudgeForce: override.nudgeForce ?? base.nudgeForce,
@@ -991,7 +992,6 @@ function deepCloneConfig(config: PluginConfig): PluginConfig {
 function mergeLayer(config: PluginConfig, data: Record<string, any>): PluginConfig {
     return {
         enabled: data.enabled ?? config.enabled,
-        autoUpdate: data.autoUpdate ?? config.autoUpdate,
         debug: data.debug ?? config.debug,
         pruneNotification: data.pruneNotification ?? config.pruneNotification,
         pruneNotificationType: data.pruneNotificationType ?? config.pruneNotificationType,

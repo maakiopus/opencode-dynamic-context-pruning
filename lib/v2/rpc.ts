@@ -60,7 +60,10 @@ const settings = z.object({
 export const rpc = {
     id: "dcp",
     methods: {
-        status: { input: z.object({}), output: z.object({ enabled: z.boolean() }) },
+        status: {
+            input: z.object({}),
+            output: z.object({ enabled: z.boolean(), commands: z.boolean().optional() }),
+        },
         snapshot: {
             input: session,
             output: z.object({
