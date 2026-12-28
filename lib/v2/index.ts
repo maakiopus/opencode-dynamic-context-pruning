@@ -929,6 +929,20 @@ export async function setup(ctx: Plugin.Context) {
                         )
                     }
                 }
+                // Snapshot pre-patch values so a later failure (mode reload)
+                // can restore memory and file together.
+                const previous = {
+                    mode: config.compress.mode,
+                    minContextLimit: config.compress.minContextLimit,
+                    maxContextLimit: config.compress.maxContextLimit,
+                    nudgeFrequency: config.compress.nudgeFrequency,
+                    modelMaxLimits: config.compress.modelMaxLimits
+                        ? { ...config.compress.modelMaxLimits }
+                        : undefined,
+                    modelMinLimits: config.compress.modelMinLimits
+                        ? { ...config.compress.modelMinLimits }
+                        : undefined,
+                }
                 // Persist to dcp.jsonc BEFORE mutating in-memory state, so a
                 // write failure surfaces as an error with nothing applied.
                 const filePatch: Parameters<typeof updateGlobalConfigFile>[0] = {}
@@ -974,17 +988,53 @@ export async function setup(ctx: Plugin.Context) {
                 )
                     config.compress.nudgeFrequency = Math.round(patch.nudgeFrequency)
                 if (patch.mode !== undefined && patch.mode !== config.compress.mode) {
-                    const previousMode = config.compress.mode
                     config.compress.mode = patch.mode
                     if (config.compress.permission !== "deny") {
                         try {
                             await ctx.tool.reload()
                         } catch (error) {
                             // Executor already follows config.compress.mode; if the
-                            // advertised schema cannot be reloaded, roll back memory
-                            // and file so schema, executor, and disk stay in sync.
-                            config.compress.mode = previousMode
-                            updateGlobalConfigFile({ mode: previousMode }, ctx.location.directory)
+                            // advertised schema cannot be reloaded, roll back ALL
+                            // fields in memory and file so schema, executor, limits,
+                            // model overrides, and disk stay in sync.
+                            config.compress.mode = previous.mode
+                            config.compress.minContextLimit = previous.minContextLimit
+                            config.compress.maxContextLimit = previous.maxContextLimit
+                            config.compress.nudgeFrequency = previous.nudgeFrequency
+                            config.compress.modelMaxLimits = previous.modelMaxLimits
+                            config.compress.modelMinLimits = previous.modelMinLimits
+                            const rollbackPatch: Parameters<typeof updateGlobalConfigFile>[0] = {}
+                            if (filePatch.mode !== undefined) rollbackPatch.mode = previous.mode
+                            if (filePatch.minContextLimit !== undefined)
+                                rollbackPatch.minContextLimit = previous.minContextLimit
+                            if (filePatch.maxContextLimit !== undefined)
+                                rollbackPatch.maxContextLimit = previous.maxContextLimit
+                            if (filePatch.nudgeFrequency !== undefined)
+                                rollbackPatch.nudgeFrequency = previous.nudgeFrequency
+                            if (filePatch.modelMaxLimit)
+                                rollbackPatch.modelMaxLimit = {
+                                    modelKey: filePatch.modelMaxLimit.modelKey,
+                                    value:
+                                        previous.modelMaxLimits?.[
+                                            filePatch.modelMaxLimit.modelKey
+                                        ] ?? null,
+                                }
+                            if (filePatch.modelMinLimit)
+                                rollbackPatch.modelMinLimit = {
+                                    modelKey: filePatch.modelMinLimit.modelKey,
+                                    value:
+                                        previous.modelMinLimits?.[
+                                            filePatch.modelMinLimit.modelKey
+                                        ] ?? null,
+                                }
+                            if (
+                                Object.keys(rollbackPatch).length > 0 &&
+                                !updateGlobalConfigFile(rollbackPatch, ctx.location.directory)
+                            ) {
+                                logger.warn(
+                                    "Failed to roll back global DCP config on disk after mode reload failure",
+                                )
+                            }
                             logger.warn("Failed to reload compress tool after mode switch", {
                                 error: error instanceof Error ? error.message : String(error),
                             })

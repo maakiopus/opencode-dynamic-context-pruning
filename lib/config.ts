@@ -871,21 +871,39 @@ function resolveGlobalWriteTarget(directory?: string): string {
     return GLOBAL_CONFIG_PATH_JSONC
 }
 
-// Persist panel edits to the resolved dcp config file. Uses jsonc-parser edits
-// so comments/formatting survive, and writes via temp file + rename so a
-// crash mid-write cannot truncate the user's config. Returns false on failure;
-// callers must not apply the in-memory change in that case.
-export function updateGlobalConfigFile(patch: GlobalConfigPatch, directory?: string): boolean {
-    try {
-        const target = resolveGlobalWriteTarget(directory)
-        if (!existsSync(target)) createDefaultConfig()
-        if (!existsSync(target)) return false
+// All existing layer files in precedence order (highest first), mirroring
+// resolveGlobalWriteTarget. Used so model-override removals delete the key
+// from every layer — otherwise a lower layer's copy resurrects on reload
+// because mergeCompress spread-merges model limits across layers.
+function existingLayerFiles(directory?: string): string[] {
+    const files: string[] = []
+    const add = (candidate: string) => {
+        if (existsSync(candidate) && !files.includes(candidate)) files.push(candidate)
+    }
+    if (directory) {
+        const projectDir = findOpencodeDir(directory)
+        if (projectDir) {
+            add(join(projectDir, "dcp.jsonc"))
+            add(join(projectDir, "dcp.json"))
+        }
+    }
+    const envDir = process.env.OPENCODE_CONFIG_DIR
+    if (envDir) {
+        add(join(envDir, "dcp.jsonc"))
+        add(join(envDir, "dcp.json"))
+    }
+    add(GLOBAL_CONFIG_PATH_JSONC)
+    add(GLOBAL_CONFIG_PATH_JSON)
+    return files
+}
 
-        let text = readFileSync(target, "utf-8")
-        const setValue = (path: string[], value: unknown) => {
+function applyConfigPatchToFile(path: string, patch: GlobalConfigPatch): boolean {
+    try {
+        let text = readFileSync(path, "utf-8")
+        const setValue = (jsonPath: string[], value: unknown) => {
             text = applyEdits(
                 text,
-                modify(text, path, value, {
+                modify(text, jsonPath, value, {
                     formattingOptions: { tabSize: 4, insertSpaces: true },
                 }),
             )
@@ -907,13 +925,35 @@ export function updateGlobalConfigFile(patch: GlobalConfigPatch, directory?: str
                 ["compress", "modelMinLimits", patch.modelMinLimit.modelKey],
                 patch.modelMinLimit.value ?? undefined,
             )
-        const tempTarget = `${target}.tmp-${process.pid}`
+        const tempTarget = `${path}.tmp-${process.pid}`
         writeFileSync(tempTarget, text, "utf-8")
-        renameSync(tempTarget, target)
+        renameSync(tempTarget, path)
         return true
     } catch {
         return false
     }
+}
+
+// Persist panel edits to the resolved dcp config file. Uses jsonc-parser edits
+// so comments/formatting survive, and writes via temp file + rename so a
+// crash mid-write cannot truncate the user's config. Returns false on failure;
+// callers must not apply the in-memory change in that case. Model-override
+// removals (value null) are also deleted from every other existing layer file.
+export function updateGlobalConfigFile(patch: GlobalConfigPatch, directory?: string): boolean {
+    const target = resolveGlobalWriteTarget(directory)
+    if (!existsSync(target)) createDefaultConfig()
+    if (!existsSync(target)) return false
+    if (!applyConfigPatchToFile(target, patch)) return false
+
+    const removals: GlobalConfigPatch = {}
+    if (patch.modelMaxLimit?.value === null) removals.modelMaxLimit = patch.modelMaxLimit
+    if (patch.modelMinLimit?.value === null) removals.modelMinLimit = patch.modelMinLimit
+    if (Object.keys(removals).length > 0) {
+        for (const layerFile of existingLayerFiles(directory)) {
+            if (layerFile !== target) applyConfigPatchToFile(layerFile, removals)
+        }
+    }
+    return true
 }
 
 interface ConfigLoadResult {

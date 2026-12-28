@@ -91,7 +91,6 @@ try {
             await writeFile(
                 join(config, "dcp.json"),
                 JSON.stringify({
-                    autoUpdate: false,
                     debug: true,
                     pruneNotification: "off",
                     compress: { mode },

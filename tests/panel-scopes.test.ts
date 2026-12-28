@@ -74,6 +74,39 @@ test("updateGlobalConfigFile prefers an existing project dcp file", () => {
     assert.equal(readGlobalConfig().compress.nudgeFrequency, 9)
 })
 
+test("model override removal deletes the key from every layer file", () => {
+    const project = join(home, "project", "sub")
+    const projectDir = join(home, "project", ".opencode")
+    const projectPath = join(projectDir, "dcp.jsonc")
+
+    // Same override present in both the global and project files.
+    assert.equal(
+        updateGlobalConfigFile({
+            modelMaxLimit: { modelKey: "anthropic/claude-test", value: "90%" },
+        }),
+        true,
+    )
+    assert.equal(
+        updateGlobalConfigFile(
+            { modelMaxLimit: { modelKey: "anthropic/claude-test", value: "90%" } },
+            project,
+        ),
+        true,
+    )
+    assert.match(readFileSync(projectPath, "utf-8"), /claude-test/)
+
+    // Removal via the project-scoped write must not resurrect from global.
+    assert.equal(
+        updateGlobalConfigFile(
+            { modelMaxLimit: { modelKey: "anthropic/claude-test", value: null } },
+            project,
+        ),
+        true,
+    )
+    assert.doesNotMatch(readFileSync(projectPath, "utf-8"), /claude-test/)
+    assert.equal(readGlobalConfig().compress.modelMaxLimits?.["anthropic/claude-test"], undefined)
+})
+
 test("per-session settings survive a save/load round-trip", async () => {
     const logger = new Logger(false)
     const state = createSessionState()

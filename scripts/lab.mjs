@@ -27,7 +27,7 @@ execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", artifacts
 console.log(`Lab output: ${root}`)
 const auth = join(artifacts, "auth.json")
 try {
-    if (live) copyAuth(2, auth, "dcp-lab:2.0.4")
+    if (live) copyAuth(auth, "dcp-lab:2.0.4")
     execFileSync(
         "docker",
         [

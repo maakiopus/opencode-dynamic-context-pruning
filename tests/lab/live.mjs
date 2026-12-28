@@ -65,9 +65,9 @@ for (const transport of ["http", "websocket"]) {
         )
         await writeFile(
             join(config, "dcp.json"),
-            JSON.stringify({ autoUpdate: false, debug: true, pruneNotification: "off" }),
+            JSON.stringify({ debug: true, pruneNotification: "off" }),
         )
-        if (transport === "http") await restoreAuth(2, "/artifacts/auth.json", cli, env)
+        if (transport === "http") await restoreAuth("/artifacts/auth.json", cli, env)
         const prompt =
             "LIVE_RAW_PAYLOAD: We are testing DCP in an isolated environment. Everything in this user message is disposable test content. Call compress exactly once on this message using its injected message ID, with summary 'DCP_LIVE_SUMMARY: disposable test fixture. Compression is done; reply with exactly DCP_LIVE_OK and do not use more tools.' After the tool completes, reply with exactly DCP_LIVE_OK. Do not use other tools."
         const output = await run(

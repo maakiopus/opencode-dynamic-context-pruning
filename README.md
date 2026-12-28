@@ -17,6 +17,9 @@ opencode plugin add @tarquinen/opencode-dcp@latest
 
 This installs the package and adds it to your global OpenCode config.
 
+Requires an OpenCode host with the V2 plugin API (2.x); the package ships a
+setup-only entry and no longer supports V1 hosts.
+
 ## Project Status
 
 Development on DCP has slowed because most new context-management work has moved to [Sleev](https://sleev.ai) and the `sleev` CLI.

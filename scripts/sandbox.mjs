@@ -165,7 +165,7 @@ async function main() {
     }
     const auth = join(input, "auth.json")
     try {
-        copyAuth(major, auth, image)
+        copyAuth(auth, image)
         save(settingsPath, settings)
         save(current, profile)
         save(join(home, "latest.json"), stamp)

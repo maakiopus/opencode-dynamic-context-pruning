@@ -19,9 +19,8 @@ export function syncToolCache(
         logger.info("Syncing tool parameters from OpenCode messages")
 
         let turnCounter = 0
-        const activeCallIds = new Set<string>()
         type ToolPart = Extract<WithParts["parts"][number], { type: "tool" }>
-        const pendingInsertions: Array<{ part: ToolPart; turn: number }> = []
+        const candidates: Array<{ part: ToolPart; turn: number; protectedByTurn: boolean }> = []
 
         for (const msg of messages) {
             if (isMessageCompacted(state, msg)) {
@@ -39,8 +38,6 @@ export function syncToolCache(
                     continue
                 }
 
-                activeCallIds.add(part.callID)
-
                 const turnProtectionEnabled = config.turnProtection.enabled
                 const turnProtectionTurns = config.turnProtection.turns
                 const isProtectedByTurn =
@@ -49,7 +46,11 @@ export function syncToolCache(
                     state.currentTurn - turnCounter < turnProtectionTurns
 
                 const existing = state.toolParameters.get(part.callID)
-                if (existing) {
+                if (existing && isProtectedByTurn) {
+                    // Protection toggled on (or newly within window): drop the
+                    // cached entry so the tool is excluded from pruning.
+                    state.toolParameters.delete(part.callID)
+                } else if (existing) {
                     const nextStatus = part.state.status as ToolStatus | undefined
                     if (existing.status !== nextStatus || existing.tokenCount === undefined) {
                         existing.status = nextStatus
@@ -59,32 +60,28 @@ export function syncToolCache(
                             "metadata" in part.state ? part.state.metadata : undefined
                         existing.tokenCount = countToolTokens(part)
                     }
-                    continue
                 }
 
-                if (isProtectedByTurn) {
-                    continue
-                }
-
-                // Defer insertions to a second pass (below). Inserting inline
-                // at the cap either churns (evict+reinsert each sync) or, if
-                // gated without eviction, deadlocks the cache at the cap.
-                pendingInsertions.push({ part, turn: turnCounter })
+                candidates.push({ part, turn: turnCounter, protectedByTurn: isProtectedByTurn })
             }
         }
 
-        // Free slots held by tools no longer in the live messages (compacted
-        // or pruned away), so new tools can be cached again.
-        if (state.toolParameters.size >= MAX_TOOL_CACHE_SIZE) {
-            for (const key of state.toolParameters.keys()) {
-                if (state.toolParameters.size < MAX_TOOL_CACHE_SIZE) break
-                if (!activeCallIds.has(key)) state.toolParameters.delete(key)
-            }
+        // Target set = newest MAX unprotected tool calls in live messages.
+        // Stable across syncs (no freeze once full, no evict/reinsert churn):
+        // entries outside the target (compacted away, aged out of the newest
+        // MAX, or turn-protected) are evicted; missing target entries insert.
+        const unprotectedIds = candidates
+            .filter((c) => !c.protectedByTurn && c.part.callID)
+            .map((c) => c.part.callID as string)
+        const targetIds = new Set(unprotectedIds.slice(-MAX_TOOL_CACHE_SIZE))
+
+        for (const key of state.toolParameters.keys()) {
+            if (!targetIds.has(key)) state.toolParameters.delete(key)
         }
 
-        for (const { part, turn } of pendingInsertions) {
-            if (state.toolParameters.size >= MAX_TOOL_CACHE_SIZE) break
-            if (!part.callID || state.toolParameters.has(part.callID)) continue
+        for (const { part, turn, protectedByTurn } of candidates) {
+            if (protectedByTurn || !part.callID || !targetIds.has(part.callID)) continue
+            if (state.toolParameters.has(part.callID)) continue
             const tokenCount = countToolTokens(part)
             state.toolParameters.set(part.callID, {
                 tool: part.tool,
@@ -103,7 +100,7 @@ export function syncToolCache(
         logger.info(
             `Synced cache - size: ${state.toolParameters.size}, currentTurn: ${state.currentTurn}`,
         )
-        trimToolParametersCache(state, activeCallIds)
+        trimToolParametersCache(state, targetIds)
     } catch (error) {
         logger.warn("Failed to sync tool parameters from OpenCode", {
             error: error instanceof Error ? error.message : String(error),

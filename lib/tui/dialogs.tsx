@@ -609,6 +609,8 @@ export function DcpSettingsDialog(props: {
             </box>
             <scrollbox
                 flexGrow={1}
+                flexShrink={1}
+                minHeight={0}
                 scrollY
                 scrollbarOptions={{ visible: false }}
                 ref={(renderable: ScrollBoxRenderable) => {
@@ -715,6 +717,7 @@ export function DcpSettingsDialog(props: {
             <box
                 paddingTop={1}
                 flexShrink={0}
+                maxHeight={4}
                 onSizeChange={function (this: BoxRenderable) {
                     setDescHeight(this.height)
                 }}
