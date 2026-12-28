@@ -31,3 +31,11 @@ test("auto-trigger prompt omits block guidance in message mode", () => {
     assert.match(prompt, /<compress triggered manually>/)
     assert.doesNotMatch(prompt, /Compressed block context:/)
 })
+
+test("auto-trigger prompt reports an exceeded limit by default but a nearly-full context under max", () => {
+    const state = createSessionState("compact")
+    assert.match(buildAutoTriggerPrompt(state, config("range")), /limit has been exceeded/)
+    const danger = buildAutoTriggerPrompt(state, config("range"), false)
+    assert.match(danger, /nearly full/)
+    assert.doesNotMatch(danger, /limit has been exceeded/)
+})

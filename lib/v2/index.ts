@@ -42,6 +42,7 @@ import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
 import { rpc, type NotifyPayload } from "./rpc"
 import { formatContextFooter, formatNudgeDescription, report } from "./report"
+import { isOverDangerContext, shouldAutoForce } from "./danger"
 
 export { report }
 
@@ -441,13 +442,27 @@ export async function setup(ctx: Plugin.Context) {
                         // next request compresses without overwriting a user message.
                         // Episodes only form when manualMode is off, so compress is
                         // never blocked here and no compress-pending state is needed.
+                        // Near the ceiling the patience drops to a few requests, so a
+                        // nearly-full session cannot creep past the limit on sparse
+                        // traffic. The danger force is independent of the configured
+                        // max, so a max threshold above the danger margin still forces.
                         const overMax = activeKinds.has("context")
-                        if (overMax && episode.totalRequests >= NUDGE_FORCE_AFTER_REQUESTS) {
+                        const overDanger = isOverDangerContext(used, state.modelContextLimit)
+                        if (
+                            shouldAutoForce(
+                                overMax,
+                                overDanger,
+                                episode.totalRequests,
+                                NUDGE_FORCE_AFTER_REQUESTS,
+                            )
+                        ) {
                             try {
                                 await ctx.session.synthetic({
                                     sessionID: event.sessionID,
-                                    text: buildAutoTriggerPrompt(state, config),
-                                    description: "DCP: context limit exceeded — compressing now",
+                                    text: buildAutoTriggerPrompt(state, config, overMax),
+                                    description: overMax
+                                        ? "DCP: context limit exceeded — compressing now"
+                                        : "DCP: context nearly full — compressing now",
                                     delivery: "steer",
                                     resume: false,
                                     metadata: { source: "dcp", kind: "auto-compress" },
@@ -455,6 +470,7 @@ export async function setup(ctx: Plugin.Context) {
                                 logger.info("DCP auto-triggered compress after repeated nudges", {
                                     sessionID: event.sessionID,
                                     requests: episode.totalRequests,
+                                    danger: overDanger,
                                 })
                                 episode.totalRequests = 0
                                 episode.requestsSincePost = 0

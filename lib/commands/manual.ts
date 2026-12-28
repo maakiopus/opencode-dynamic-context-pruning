@@ -49,13 +49,20 @@ function getTriggerPrompt(
 // Safety-net trigger for models that ignore context-limit nudges: posted as its
 // own synthetic steer message (like /dcp-compress), so it never overwrites a real
 // user message, and states why compression is being forced.
-export function buildAutoTriggerPrompt(state: SessionState, config: PluginConfig): string {
+export function buildAutoTriggerPrompt(
+    state: SessionState,
+    config: PluginConfig,
+    overMax = true,
+): string {
     const compressedBlockGuidance =
         config.compress.mode === "message" ? "" : buildCompressedBlockGuidance(state)
+    const reason = overMax
+        ? "the context limit has been exceeded and compression has not run yet"
+        : "the context is nearly full and compression has not run yet"
 
     return [
         "<compress triggered manually>",
-        "DCP auto-trigger: the context limit has been exceeded and compression has not run yet.",
+        `DCP auto-trigger: ${reason}.`,
         "You must now use the compress tool before continuing normal work.",
         "Pick the most significant completed ranges that are safe to compress, preserve all critical details,",
         "and return after compress with a brief explanation of what was compressed.",
