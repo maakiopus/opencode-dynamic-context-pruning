@@ -510,7 +510,7 @@ export async function setup(ctx: Plugin.Context) {
         for (const sessionID of [...sidebarSessionIds]) refreshSidebar(sessionID)
     }, 2500)
     function SidebarStats(props: { sessionID: string }) {
-        const [expanded, setExpanded] = createSignal(true)
+        const [expanded, setExpanded] = createSignal(false)
         const [width, setWidth] = createSignal(24)
         let tracked: string | undefined
         const snap = () => sidebarSnapshots()[props.sessionID] ?? null
@@ -609,7 +609,7 @@ export async function setup(ctx: Plugin.Context) {
                     onMouseUp={() => setExpanded(!expanded())}
                 >
                     <text fg={theme().text} wrapMode="none">
-                        {expanded() ? "▼" : "▶"} <b>DCP Stats</b>
+                        {expanded() ? "▼" : "▶"} <b>DCP</b>
                     </text>
                 </box>
                 <Show when={expanded()}>

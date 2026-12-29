@@ -25,6 +25,7 @@ import {
     syncToolCache,
     type SessionState,
 } from "../state"
+import { loadAllSessionStats } from "../state/persistence"
 import { getActiveSummaryTokenUsage } from "../state/utils"
 import { messageHasCompress } from "../messages/query"
 import { assignMessageRefs } from "../message-ids"
@@ -98,6 +99,7 @@ export async function setup(ctx: Plugin.Context) {
         return
     }
     const logger = new Logger(config.debug)
+    void loadAllSessionStats(logger)
     const prompts = new PromptStore(
         logger,
         ctx.location.directory,

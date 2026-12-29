@@ -77,6 +77,7 @@ async function writePersistedSessionState(
     const filePath = getSessionFilePath(sessionId)
     const content = JSON.stringify(state, null, 2)
     await fs.writeFile(filePath, content, "utf-8")
+    invalidateAllSessionStatsCache()
 
     logger.info("Saved session state to disk", {
         sessionId,
@@ -267,7 +268,17 @@ export interface AggregatedStats {
     sessionCount: number
 }
 
-export async function loadAllSessionStats(logger: Logger): Promise<AggregatedStats> {
+const ALL_STATS_CACHE_TTL_MS = 30_000
+let allStatsCache: { value: AggregatedStats; computedAt: number } | null = null
+let allStatsRefresh: Promise<AggregatedStats> | null = null
+let allStatsGeneration = 0
+
+export function invalidateAllSessionStatsCache(): void {
+    allStatsGeneration++
+    if (allStatsCache) allStatsCache.computedAt = 0
+}
+
+async function scanAllSessionStats(logger: Logger): Promise<AggregatedStats> {
     const result: AggregatedStats = {
         totalTokens: 0,
         totalTools: 0,
@@ -310,4 +321,29 @@ export async function loadAllSessionStats(logger: Logger): Promise<AggregatedSta
     }
 
     return result
+}
+
+function refreshAllSessionStats(logger: Logger): Promise<AggregatedStats> {
+    if (allStatsRefresh) return allStatsRefresh
+    const generation = allStatsGeneration
+    const promise = scanAllSessionStats(logger).then((value) => {
+        if (allStatsRefresh === promise) allStatsRefresh = null
+        if (generation === allStatsGeneration) {
+            allStatsCache = { value, computedAt: Date.now() }
+        }
+        return value
+    })
+    allStatsRefresh = promise
+    return promise
+}
+
+export async function loadAllSessionStats(logger: Logger): Promise<AggregatedStats> {
+    if (!allStatsCache) {
+        const value = await refreshAllSessionStats(logger)
+        return { ...value }
+    }
+    if (Date.now() - allStatsCache.computedAt > ALL_STATS_CACHE_TTL_MS) {
+        void refreshAllSessionStats(logger)
+    }
+    return { ...allStatsCache.value }
 }
