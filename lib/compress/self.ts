@@ -4,11 +4,14 @@ import type { CompressionMode } from "../state/types"
 import { AssistantMessage } from "@opencode-ai/sdk/v2"
 import { countAllMessageTokens, countTokens, getCurrentTokenUsage } from "../token-utils"
 import { isIgnoredUserMessage } from "../messages/query"
+import { countLiveMessageTokens } from "../messages/prune"
 import { isMessageCompacted } from "../state/utils"
 import {
     allocateBlockId,
     allocateRunId,
     applyCompressionState,
+    estimateRemovedTokens,
+    minimumCompressionSavings,
     wrapCompressedSummary,
 } from "./state"
 import { buildSearchContext, resolveSelection } from "./search"
@@ -44,6 +47,9 @@ export interface SelfCompressDeps {
     tailTokens: number
     mode: CompressionMode
     generateText: (prompt: string) => Promise<string>
+    // Optional lower target (for example the configured maxContextLimit when
+    // nudges stalled): require enough savings to bring the estimate under it.
+    targetTokens?: number
 }
 
 export interface SelfCompressResult {
@@ -253,101 +259,194 @@ function buildSelection(
         rawIndex: endIndex,
         messageId: endMessage.info.id,
     }
-    return resolveSelection(searchContext, startReference, endReference)
+    return resolveSelection(searchContext, startReference, endReference, state)
+}
+
+// Smallest verbatim tail to keep when shrinking the tail to free space. The
+// configured tail stays untouched while the context fits; this only guides the
+// fallback when the configured tail leaves no older context worth summarizing.
+export const SELF_COMPRESS_MIN_TAIL_TOKENS = 1_000
+
+export function selfCompressTailCandidates(
+    effectiveTail: number,
+    modelContextLimit: number | undefined,
+): number[] {
+    if (effectiveTail <= 0) return [0]
+    const base = modelContextLimit && modelContextLimit > 0 ? modelContextLimit : effectiveTail
+    const minTail = Math.max(SELF_COMPRESS_MIN_TAIL_TOKENS, Math.floor(base * 0.02))
+    const candidates: number[] = []
+    let tail = effectiveTail
+    while (true) {
+        candidates.push(tail)
+        if (tail <= minTail) break
+        const next = Math.max(minTail, Math.floor(tail / 2))
+        if (next >= tail) break
+        tail = next
+    }
+    return candidates
 }
 
 // Summarize the older context into compression blocks while keeping the tail.
 // Returns the number of blocks created and the tokens they replace. Blocks are
-// anchored to message IDs, so /dcp decompress can restore them later.
+// anchored to message IDs, so /dcp decompress can restore them later. If the
+// configured tail leaves too little older context to save meaningful tokens,
+// halve the tail and retry so a nearly-full session still recovers instead of
+// looping on tiny summaries.
 export async function selfCompressOverLimit(deps: SelfCompressDeps): Promise<SelfCompressResult> {
     const { state, logger, messages, tailTokens, mode, generateText } = deps
-    const activeMessages = messages.filter(
-        (message) => message && !isMessageCompacted(state, message),
-    )
     const effectiveTailTokens = clampTailTokens(tailTokens, state.modelContextLimit)
-    const tailStartIndex = findTailStartIndex(activeMessages, effectiveTailTokens)
-    if (tailStartIndex <= 0) {
-        logger.debug("DCP self-compress skipped: no older context above the tail", {
-            tailStartIndex,
-        })
-        return { blocksCreated: 0, compressedTokens: 0 }
-    }
-
-    const chunkTokens = selfCompressChunkTokens(state.modelContextLimit)
-    const chunks = chunkOlderMessages(activeMessages, tailStartIndex, chunkTokens)
-    if (chunks.length === 0) {
-        return { blocksCreated: 0, compressedTokens: 0 }
-    }
-
+    const limit = state.modelContextLimit
+    const trigger =
+        limit !== undefined && limit > 0 ? selfCompressTriggerThreshold(limit) : undefined
+    const beforeEstimate = estimateIncomingContextTokens(state, messages)
+    const target =
+        deps.targetTokens !== undefined && deps.targetTokens > 0
+            ? trigger !== undefined
+                ? Math.min(deps.targetTokens, trigger)
+                : deps.targetTokens
+            : trigger
+    const overage = target !== undefined ? Math.max(0, beforeEstimate - target) : 0
+    const minSavings = minimumCompressionSavings(limit)
+    const requiredSavings = Math.max(minSavings, overage)
     const runId = allocateRunId(state)
+    const chunkTokens = selfCompressChunkTokens(limit)
     let blocksCreated = 0
     let compressedTokens = 0
+    let totalSavings = 0
 
-    for (const chunk of chunks) {
-        const chunkMessages = activeMessages.slice(chunk.startIndex, chunk.endIndex + 1)
-        const serialized = serializeMessagesForSummary(chunkMessages)
-        if (serialized.length === 0) continue
+    for (const tail of selfCompressTailCandidates(effectiveTailTokens, limit)) {
+        const activeMessages = messages.filter(
+            (message) => message && !isMessageCompacted(state, message),
+        )
+        const tailStartIndex = findTailStartIndex(activeMessages, tail)
+        if (tailStartIndex <= 0) continue
 
-        let selection: SelectionResolution
-        try {
-            selection = buildSelection(state, activeMessages, chunk.startIndex, chunk.endIndex)
-        } catch (error) {
-            logger.warn("DCP self-compress: failed to resolve chunk selection", {
-                error: error instanceof Error ? error.message : String(error),
+        const olderTokens = activeMessages
+            .slice(0, tailStartIndex)
+            .reduce((sum, message) => sum + countLiveMessageTokens(state, message), 0)
+        if (olderTokens <= minSavings) continue
+
+        const chunks = chunkOlderMessages(activeMessages, tailStartIndex, chunkTokens)
+        if (chunks.length === 0) continue
+
+        let generationFailed = false
+        const prepared: Array<{
+            chunkMessages: WithParts[]
+            selection: SelectionResolution
+            anchorMessageId: string
+            endMessageId: string
+            trimmed: string
+            removedTokens: number
+        }> = []
+        let passRemoved = 0
+        let passSummary = 0
+
+        for (const chunk of chunks) {
+            const chunkMessages = activeMessages.slice(chunk.startIndex, chunk.endIndex + 1)
+            const serialized = serializeMessagesForSummary(chunkMessages)
+            if (serialized.length === 0) continue
+
+            let selection: SelectionResolution
+            try {
+                selection = buildSelection(state, activeMessages, chunk.startIndex, chunk.endIndex)
+            } catch (error) {
+                logger.warn("DCP self-compress: failed to resolve chunk selection", {
+                    error: error instanceof Error ? error.message : String(error),
+                })
+                continue
+            }
+
+            let summary: string
+            try {
+                summary = await generateText(buildSelfCompressPrompt(serialized))
+            } catch (error) {
+                logger.warn("DCP self-compress: summarization failed", {
+                    error: error instanceof Error ? error.message : String(error),
+                })
+                generationFailed = true
+                continue
+            }
+            const trimmed = summary.trim()
+            if (trimmed.length === 0) continue
+
+            const removedTokens = estimateRemovedTokens(state, selection)
+            const summaryTokens = countTokens(wrapCompressedSummary(1, trimmed, state.idFormat))
+            if (removedTokens <= summaryTokens) continue
+
+            const anchorMessageId = selection.messageIds[0] ?? chunkMessages[0]?.info.id ?? ""
+            const endMessageId =
+                selection.messageIds[selection.messageIds.length - 1] ??
+                chunkMessages[chunkMessages.length - 1]?.info.id ??
+                anchorMessageId
+            prepared.push({
+                chunkMessages,
+                selection,
+                anchorMessageId,
+                endMessageId,
+                trimmed,
+                removedTokens,
             })
+            passRemoved += removedTokens
+            passSummary += summaryTokens
+        }
+
+        if (prepared.length === 0) {
+            if (generationFailed) break
             continue
         }
 
-        let summary: string
-        try {
-            summary = await generateText(buildSelfCompressPrompt(serialized))
-        } catch (error) {
-            logger.warn("DCP self-compress: summarization failed", {
-                error: error instanceof Error ? error.message : String(error),
+        const passSavings = passRemoved - passSummary
+        if (passSavings < minSavings) {
+            logger.debug("DCP self-compress skipped: savings too small", {
+                tail,
+                passSavings,
+                minSavings,
             })
+            if (generationFailed) break
             continue
         }
-        const trimmed = summary.trim()
-        if (trimmed.length === 0) continue
 
-        const blockId = allocateBlockId(state)
-        const anchorMessageId = selection.messageIds[0] ?? chunkMessages[0]?.info.id ?? ""
-        const endMessageId =
-            selection.messageIds[selection.messageIds.length - 1] ??
-            chunkMessages[chunkMessages.length - 1]?.info.id ??
-            anchorMessageId
-        const wrappedSummary = wrapCompressedSummary(blockId, trimmed, state.idFormat)
-        const chunkTokensTotal = selection.messageIds.reduce(
-            (sum, id) => sum + (selection.messageTokenById.get(id) ?? 0),
-            0,
-        )
-        const input: CompressionStateInput = {
-            topic: deriveChunkTopic(chunkMessages),
-            batchTopic: "over-limit self-compression",
-            startId: anchorMessageId,
-            endId: endMessageId,
-            mode,
-            runId,
-            compressMessageId: anchorMessageId,
-            summaryTokens: countTokens(wrappedSummary),
+        for (const plan of prepared) {
+            const blockId = allocateBlockId(state)
+            const wrappedSummary = wrapCompressedSummary(blockId, plan.trimmed, state.idFormat)
+            const summaryTokens = countTokens(wrappedSummary)
+            const input: CompressionStateInput = {
+                topic: deriveChunkTopic(plan.chunkMessages),
+                batchTopic: "over-limit self-compression",
+                startId: plan.anchorMessageId,
+                endId: plan.endMessageId,
+                mode,
+                runId,
+                compressMessageId: plan.anchorMessageId,
+                summaryTokens,
+            }
+            applyCompressionState(
+                state,
+                input,
+                plan.selection,
+                plan.anchorMessageId,
+                blockId,
+                wrappedSummary,
+                plan.selection.requiredBlockIds,
+            )
+            blocksCreated += 1
+            compressedTokens += plan.removedTokens
+            totalSavings += plan.removedTokens - summaryTokens
+            logger.info("DCP self-compressed older context", {
+                blockId,
+                messages: plan.selection.messageIds.length,
+                tokens: plan.removedTokens,
+            })
         }
-        applyCompressionState(
-            state,
-            input,
-            selection,
-            anchorMessageId,
-            blockId,
-            wrappedSummary,
-            selection.requiredBlockIds,
-        )
-        blocksCreated += 1
-        compressedTokens += chunkTokensTotal
-        logger.info("DCP self-compressed older context", {
-            blockId,
-            messages: selection.messageIds.length,
-            tokens: chunkTokensTotal,
-        })
+
+        if (totalSavings >= requiredSavings) break
     }
 
+    if (blocksCreated === 0) {
+        logger.debug("DCP self-compress skipped: no meaningful savings", {
+            effectiveTailTokens,
+            minSavings,
+        })
+    }
     return { blocksCreated, compressedTokens }
 }

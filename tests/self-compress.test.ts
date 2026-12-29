@@ -13,6 +13,7 @@ import {
     findTailStartIndex,
     selfCompressChunkTokens,
     selfCompressOverLimit,
+    selfCompressTailCandidates,
     selfCompressTriggerThreshold,
     serializeMessagesForSummary,
 } from "../lib/compress/self"
@@ -237,21 +238,134 @@ test("selfCompressOverLimit does nothing when there is no older context", async 
 
 test("selfCompressOverLimit skips a chunk when summarization fails", async () => {
     const state = createSessionState("compact")
-    const older = [textMessage("msg-old", "user", repeatedWord("old", 300))]
+    const older = [textMessage("msg-old", "user", repeatedWord("old", 800))]
     const tail = textMessage("msg-tail", "user", repeatedWord("tail", 100))
     const messages = [...older, tail]
+    let calls = 0
 
     const result = await selfCompressOverLimit({
         state,
         logger: { info: () => {}, warn: () => {}, debug: () => {} } as never,
         messages,
-        tailTokens: countAllMessageTokens(tail) + 1,
+        tailTokens: countAllMessageTokens(tail),
         mode: "range",
         generateText: async () => {
+            calls += 1
             throw new Error("provider down")
         },
     })
 
+    assert.equal(calls, 1)
     assert.equal(result.blocksCreated, 0)
     assert.equal(state.prune.messages.blocksById.size, 0)
+})
+
+test("selfCompressOverLimit targetTokens continues shrinking tail until target is reached", async () => {
+    const makeMessages = () => {
+        const oldA = textMessage("msg-old-a", "user", repeatedWord("context", 2500))
+        const recentOne = textMessage("msg-recent-1", "user", repeatedWord("alpha", 1200))
+        const recentTwo = textMessage("msg-recent-2", "user", repeatedWord("beta", 1200))
+        const recentThree = textMessage("msg-recent-3", "user", repeatedWord("gamma", 1200))
+        const assistant = textMessage("msg-assistant", "assistant", "done")
+        ;(assistant.info as { tokens?: unknown }).tokens = {
+            input: 85_000,
+            output: 100,
+            reasoning: 0,
+            cache: { read: 0, write: 0 },
+        }
+        const messages = [oldA, recentOne, recentTwo, recentThree, assistant]
+        const tailTokens =
+            countAllMessageTokens(recentTwo) +
+            countAllMessageTokens(recentThree) +
+            Math.floor(countAllMessageTokens(recentOne) / 2)
+        return { messages, tailTokens }
+    }
+
+    const run = async (targetTokens?: number) => {
+        const state = createSessionState("compact")
+        state.modelContextLimit = 100_000
+        const { messages, tailTokens } = makeMessages()
+        let calls = 0
+        const result = await selfCompressOverLimit({
+            state,
+            logger: { info: () => {}, warn: () => {}, debug: () => {} } as never,
+            messages,
+            tailTokens,
+            ...(targetTokens !== undefined ? { targetTokens } : {}),
+            mode: "range",
+            generateText: async () => {
+                calls += 1
+                return "Short summary."
+            },
+        })
+        return { result, calls }
+    }
+
+    const withoutTarget = await run()
+    const withTarget = await run(80_000)
+    assert.equal(withoutTarget.result.blocksCreated, 1)
+    assert.equal(withoutTarget.calls, 1)
+    assert.ok(withTarget.result.blocksCreated >= 2)
+    assert.ok(withTarget.calls >= 2)
+})
+
+test("selfCompressOverLimit skips summaries that save too few tokens", async () => {
+    const state = createSessionState("compact")
+    state.modelContextLimit = 100_000
+    const older = [textMessage("msg-old", "user", repeatedWord("context", 2000))]
+    const tail = textMessage("msg-tail", "user", repeatedWord("tail", 200))
+    const messages = [...older, tail]
+    let calls = 0
+
+    const result = await selfCompressOverLimit({
+        state,
+        logger: { info: () => {}, warn: () => {}, debug: () => {} } as never,
+        messages,
+        tailTokens: countAllMessageTokens(tail),
+        mode: "range",
+        generateText: async () => {
+            calls += 1
+            return repeatedWord("bloat", 1950)
+        },
+    })
+
+    assert.equal(calls, 1, "low-savings summary must be generated and then rejected")
+    assert.equal(result.blocksCreated, 0)
+    assert.equal(state.prune.messages.blocksById.size, 0)
+})
+
+test("selfCompressOverLimit shrinks the tail when the configured tail saves too little", async () => {
+    const state = createSessionState("compact")
+    state.modelContextLimit = 100_000
+    const oldTiny = textMessage("msg-old-tiny", "user", repeatedWord("tiny", 40))
+    const oldBig = textMessage("msg-old-big", "user", repeatedWord("alpha", 1200))
+    const tailOne = textMessage("msg-tail-one", "user", repeatedWord("beta", 1200))
+    const tailTwo = textMessage("msg-tail-two", "user", repeatedWord("gamma", 1200))
+    const messages = [oldTiny, oldBig, tailOne, tailTwo]
+
+    const tailTokens =
+        countAllMessageTokens(tailOne) +
+        countAllMessageTokens(tailTwo) +
+        Math.floor(countAllMessageTokens(oldBig) / 2)
+    assert.ok(selfCompressTailCandidates(tailTokens, 100_000).length > 1)
+    let calls = 0
+
+    const result = await selfCompressOverLimit({
+        state,
+        logger: { info: () => {}, warn: () => {}, debug: () => {} } as never,
+        messages,
+        tailTokens,
+        mode: "range",
+        generateText: async () => {
+            calls += 1
+            return "Short summary of older work."
+        },
+    })
+
+    assert.equal(calls, 1, "tiny older candidate must be skipped without summarizing")
+    assert.ok(result.blocksCreated >= 1)
+    const oldEntry = state.prune.messages.byMessageId.get(oldBig.info.id)
+    assert.ok(oldEntry && oldEntry.activeBlockIds.length > 0)
+    const recentEntry = state.prune.messages.byMessageId.get(tailTwo.info.id)
+    assert.ok(!recentEntry || recentEntry.activeBlockIds.length === 0)
 })

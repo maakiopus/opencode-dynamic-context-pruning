@@ -4,6 +4,39 @@ import type { AppliedCompressionResult, CompressionStateInput, SelectionResoluti
 
 export const COMPRESSED_BLOCK_HEADER = "[Compressed conversation section]"
 
+// A compression that only frees a few hundred tokens near the limit just
+// creates a new summary and loops the next nudge. Require meaningful savings
+// before mutating context, scaled to the model window when it is known.
+export const MIN_COMPRESSION_SAVINGS_FLOOR = 500
+export const MIN_COMPRESSION_SAVINGS_RATIO = 0.01
+
+export function minimumCompressionSavings(modelContextLimit?: number): number {
+    if (modelContextLimit === undefined || modelContextLimit <= 0) {
+        return MIN_COMPRESSION_SAVINGS_FLOOR
+    }
+    return Math.max(
+        MIN_COMPRESSION_SAVINGS_FLOOR,
+        Math.floor(modelContextLimit * MIN_COMPRESSION_SAVINGS_RATIO),
+    )
+}
+
+// Tokens that disappear from the live context when a selection is compressed:
+// active summaries consumed by the new block plus raw messages not already
+// represented by an active summary.
+export function estimateRemovedTokens(state: SessionState, selection: SelectionResolution): number {
+    let removed = 0
+    for (const blockId of selection.requiredBlockIds) {
+        const block = state.prune.messages.blocksById.get(blockId)
+        if (block?.active) removed += block.summaryTokens
+    }
+    for (const messageId of selection.messageIds) {
+        const entry = state.prune.messages.byMessageId.get(messageId)
+        if (entry && entry.activeBlockIds.length > 0) continue
+        removed += selection.messageTokenById.get(messageId) ?? entry?.tokenCount ?? 0
+    }
+    return removed
+}
+
 export function allocateBlockId(state: SessionState): number {
     const next = state.prune.messages.nextBlockId
     if (!Number.isInteger(next) || next < 1) {

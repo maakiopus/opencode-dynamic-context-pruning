@@ -6,6 +6,8 @@ import { findLastCompactionTimestamp } from "../lib/state/utils"
 import { createSessionState, type CompressionBlock } from "../lib/state"
 import { assignMessageRefs } from "../lib/message-ids"
 import { injectMessageIds, prune } from "../lib/messages"
+import { isIgnoredUserMessage } from "../lib/messages/query"
+import { buildSearchContext, resolveBoundaryIds } from "../lib/compress/search"
 import type { PluginConfig } from "../lib/config"
 import { Logger } from "../lib/logger"
 
@@ -206,6 +208,94 @@ test("V2 compression keeps results paired when tool call IDs are reused", () => 
     })
     prune(state, logger, config, view.messages)
     assert.deepEqual(view.restore(), [native[0], native[3], native[4], native[5]])
+})
+
+test("DCP synthetic nudges and notices are ignored user messages", () => {
+    const native = [
+        { id: "msg_user", role: "user", content: [{ type: "text", text: "Real task" }] },
+        {
+            id: "msg_dcp",
+            role: "user",
+            content: [{ type: "text", text: "<dcp-system-reminder>Nudge</dcp-system-reminder>" }],
+        },
+        {
+            id: "msg_system",
+            role: "user",
+            content: [{ type: "text", text: "<background-result>Done</background-result>" }],
+        },
+    ] as Message[]
+    const contextEntries = [
+        { id: "msg_user", type: "user", text: "Real task", time: { created: 1 } },
+        {
+            id: "msg_dcp",
+            type: "synthetic",
+            text: "<dcp-system-reminder>Nudge</dcp-system-reminder>",
+            metadata: { source: "dcp", kind: "reminder" },
+            time: { created: 2 },
+        },
+        {
+            id: "msg_system",
+            type: "synthetic",
+            text: "<background-result>Done</background-result>",
+            metadata: { source: "subagent" },
+            time: { created: 3 },
+        },
+    ] as unknown as Parameters<typeof history>[0]
+    const historyMessages = history(contextEntries, session)
+    assert.equal(isIgnoredUserMessage(historyMessages[0]!), false)
+    assert.equal(isIgnoredUserMessage(historyMessages[1]!), true)
+    assert.equal(isIgnoredUserMessage(historyMessages[2]!), false)
+
+    const view = project(native, contextEntries, session)
+    assert.equal(isIgnoredUserMessage(view.messages[0]!), false)
+    assert.equal(isIgnoredUserMessage(view.messages[1]!), true)
+    assert.equal((view.messages[1]!.parts[0] as any).dcpSynthetic, true)
+    assert.equal(isIgnoredUserMessage(view.messages[2]!), false)
+    assert.deepEqual(view.restore(), native)
+})
+
+test("compression blocks anchored on DCP synthetic messages remain referenceable", () => {
+    const native = [
+        {
+            id: "msg_dcp",
+            role: "user",
+            content: [{ type: "text", text: "<dcp-system-reminder>Nudge</dcp-system-reminder>" }],
+        },
+        { id: "msg_assistant", role: "assistant", content: [{ type: "text", text: "Done" }] },
+    ] as Message[]
+    const contextEntries = [
+        {
+            id: "msg_dcp",
+            type: "synthetic",
+            text: "<dcp-system-reminder>Nudge</dcp-system-reminder>",
+            metadata: { source: "dcp", kind: "reminder" },
+            time: { created: 1 },
+        },
+        {
+            id: "msg_assistant",
+            type: "assistant",
+            time: { created: 2 },
+            agent: "build",
+            model: session.model,
+            content: [],
+        },
+    ] as unknown as Parameters<typeof history>[0]
+    const view = project(native, contextEntries, session)
+    const state = createSessionState("compact")
+    assignMessageRefs(state, view.messages)
+    state.prune.messages.blocksById.set(1, {
+        blockId: 1,
+        active: true,
+        anchorMessageId: "msg_dcp",
+        summary: "Earlier work summary",
+    } as CompressionBlock)
+    state.prune.messages.activeBlockIds.add(1)
+    state.prune.messages.activeByAnchorMessageId.set("msg_dcp", 1)
+
+    const context = buildSearchContext(state, view.messages)
+    const { startReference } = resolveBoundaryIds(context, state, "@b1@", "@b1@")
+    assert.equal(startReference.kind, "compressed-block")
+    assert.equal(startReference.blockId, 1)
 })
 
 test("completed V2 compaction entries count as native compaction", () => {

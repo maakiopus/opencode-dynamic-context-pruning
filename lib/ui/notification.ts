@@ -8,7 +8,6 @@ import {
 } from "./utils"
 import { ToolParameterEntry } from "../state"
 import { PluginConfig } from "../config"
-import { getActiveSummaryTokenUsage } from "../state/utils"
 
 export type PruneReason = "completion" | "noise" | "extraction"
 export const PRUNE_REASON_LABELS: Record<PruneReason, string> = {
@@ -241,9 +240,7 @@ export async function sendCompressNotification(
               "(unknown topic)")
             : "(unknown topic)")
 
-    const totalActiveSummaryTkns = getActiveSummaryTokenUsage(state)
-    const totalGross = state.stats.totalPruneTokens + state.stats.pruneTokenCounter
-    const notificationHeader = `▣ DCP | ${formatCompressionMetrics(totalGross, totalActiveSummaryTkns)}`
+    const compressionLine = `▣ ${compressionLabel} ${formatCompressionMetrics(compressedTokens, summaryTokens)}`
 
     const activePrunedMessages = new Map<string, number>()
     for (const [messageId, entry] of state.prune.messages.byMessageId) {
@@ -253,18 +250,15 @@ export async function sendCompressNotification(
     }
 
     if (config.pruneNotification === "minimal") {
-        message = `${notificationHeader} — ${compressionLabel}`
+        message = compressionLine
     } else {
-        message = notificationHeader
-
         const progressBar = formatProgressBar(
             sessionMessageIds,
             activePrunedMessages,
             newlyCompressedMessageIds,
             50,
         )
-        message += `\n\n${progressBar}`
-        message += `\n▣ ${compressionLabel} ${formatCompressionMetrics(compressedTokens, summaryTokens)}`
+        message = `${progressBar}\n${compressionLine}`
         message += `\n→ Topic: ${topic}`
         message += `\n→ Items: ${newlyCompressedMessageIds.length} messages`
         if (newlyCompressedToolIds.length > 0) {
@@ -315,7 +309,7 @@ export async function sendCompressNotification(
     await client.tui.showToast({
         body: {
             title: `DCP: ${compressionLabel}`,
-            message: `${compactBar}\n${formatCompressionMetrics(compressedTokens, summaryTokens)}`,
+            message: `${compactBar}\n${compressionLine}`,
             variant: "info",
             duration: 5000,
         },

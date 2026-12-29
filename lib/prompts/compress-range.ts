@@ -8,7 +8,7 @@ export function rangePrompt(format: IdFormat = "xml"): string {
     return `Collapse a range in the conversation into a detailed summary.
 
 THE SUMMARY
-Your summary must be EXHAUSTIVE. Capture file paths, function signatures, decisions made, constraints discovered, key findings... EVERYTHING that maintains context integrity. This is not a brief note - it is an authoritative record so faithful that the original conversation adds no value.
+Your summary must be dense and complete enough to preserve context integrity: file paths, function signatures, decisions made, constraints discovered, key findings. Yet it must be MUCH SMALLER than the content it replaces; a compression that saves only a few hundred tokens is rejected. Prefer large closed ranges and lean summaries over many tiny compressions. Do not choose a range that contains only previously compressed blocks or mostly protected user messages unless you are adding substantial new content.
 
 USER INTENT FIDELITY
 When the compressed range includes user messages, preserve the user's intent with extra care. Do not change scope, constraints, priorities, acceptance criteria, or requested outcomes.

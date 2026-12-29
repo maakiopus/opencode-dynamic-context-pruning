@@ -10,8 +10,10 @@ import {
     allocateBlockId,
     allocateRunId,
     applyCompressionState,
+    estimateRemovedTokens,
     wrapCompressedSummary,
 } from "./state"
+import { assertCompressionSavings, compressionSavingsRequirement } from "./savings"
 import type { CompressMessageToolArgs } from "./types"
 
 function buildSchema(format: IdFormat) {
@@ -103,6 +105,26 @@ export function createCompressMessageTool(ctx: ToolContext): ReturnType<typeof t
                     plan,
                     summaryWithTools,
                 })
+            }
+
+            const requirement = compressionSavingsRequirement(ctx.state, ctx.config, rawMessages)
+            if (requirement.enforce) {
+                let removedTokens = 0
+                let summaryTokens = 0
+                const nextBlockId = ctx.state.prune.messages.nextBlockId
+                const firstBlockId =
+                    Number.isInteger(nextBlockId) && nextBlockId >= 1 ? nextBlockId : 1
+                for (const [index, { plan, summaryWithTools }] of preparedPlans.entries()) {
+                    removedTokens += estimateRemovedTokens(ctx.state, plan.selection)
+                    summaryTokens += countTokens(
+                        wrapCompressedSummary(
+                            firstBlockId + index,
+                            summaryWithTools,
+                            ctx.state.idFormat,
+                        ),
+                    )
+                }
+                assertCompressionSavings(requirement, removedTokens, summaryTokens, ctx.config)
             }
 
             const runId = allocateRunId(ctx.state)

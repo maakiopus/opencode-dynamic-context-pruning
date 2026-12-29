@@ -8,6 +8,14 @@ type Part = WithParts["parts"][number]
 
 const emptyUsage = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
 
+// DCP's own synthetic nudges/notices stay visible to the model but are not
+// user-authored messages. Marking them ignored keeps them out of user-message
+// protection and summary preservation on every compression pass.
+function isDcpSyntheticEntry(entry: History[number] | undefined): boolean {
+    if (entry?.type !== "synthetic") return false
+    return (entry as { metadata?: { source?: unknown } }).metadata?.source === "dcp"
+}
+
 function info(id: string, role: string, session: Session, entry?: History[number]) {
     const model = entry?.type === "assistant" ? entry.model : session.model
     return {
@@ -71,7 +79,17 @@ export function history(entries: History, session: Session): WithParts[] {
             return [
                 {
                     info: info(entry.id, "user", session, entry),
-                    parts: [{ ...base, id: `${entry.id}:text`, type: "text", text }],
+                    parts: [
+                        {
+                            ...base,
+                            id: `${entry.id}:text`,
+                            type: "text",
+                            text,
+                            ...(isDcpSyntheticEntry(entry)
+                                ? { ignored: true, dcpSynthetic: true }
+                                : {}),
+                        },
+                    ],
                 } as WithParts,
             ]
         }
@@ -120,7 +138,13 @@ export function project(native: Message[], entries: History, session: Session) {
         for (const [index, part] of message.content.entries()) {
             let projected: Part | undefined
             if (part.type === "text")
-                projected = { ...base, id: `${message.id}:${index}`, type: "text", text: part.text }
+                projected = {
+                    ...base,
+                    id: `${message.id}:${index}`,
+                    type: "text",
+                    text: part.text,
+                    ...(isDcpSyntheticEntry(entry) ? { ignored: true, dcpSynthetic: true } : {}),
+                } as Part
             if (part.type === "media")
                 projected = {
                     ...base,

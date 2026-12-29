@@ -67,8 +67,10 @@ export function buildAutoTriggerPrompt(
         "<compress triggered automatically>",
         `DCP auto-trigger: ${reason}.`,
         "You must now use the compress tool before continuing normal work.",
-        "Pick the most significant completed ranges that are safe to compress, preserve all critical details,",
-        "and return after compress with a brief explanation of what was compressed.",
+        "Pick the largest closed completed ranges that are safe to compress, preserve all critical details,",
+        "and keep summaries lean so the compression frees real room.",
+        "Tiny compressions that only free a few hundred tokens are rejected; select a larger older range or write a shorter summary.",
+        "Return after compress with a brief explanation of what was compressed.",
     ]
     if (escalation.level >= 1) {
         sections.push(

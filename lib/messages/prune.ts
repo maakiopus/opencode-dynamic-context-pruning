@@ -6,11 +6,78 @@ import { createSyntheticUserMessage, replaceBlockIdsWithBlocked } from "./utils"
 import { getLastUserMessage } from "./query"
 import type { UserMessage } from "@opencode-ai/sdk/v2"
 import { formatBlockRef } from "../message-ids"
+import { countAllMessageTokens } from "../token-utils"
 
 const PRUNED_TOOL_OUTPUT_REPLACEMENT =
     "[Output removed to save context - information superseded or no longer needed]"
 const PRUNED_TOOL_ERROR_INPUT_REPLACEMENT = "[input removed due to failed tool call]"
 const PRUNED_QUESTION_INPUT_REPLACEMENT = "[questions removed - see output for user's answers]"
+
+// Token count of a message as the model actually sees it after DCP's tool
+// pruning placeholders are applied. Selection savings must use these live
+// counts; raw tool output may already have been replaced in context.
+export function countLiveMessageTokens(state: SessionState, message: WithParts): number {
+    const parts = Array.isArray(message.parts) ? message.parts : []
+    if (state.prune.tools.size === 0) return countAllMessageTokens(message)
+    let changed = false
+    const liveParts = parts.map((part) => {
+        if (part.type !== "tool" || !part.callID || !state.prune.tools.has(part.callID)) {
+            return part
+        }
+        const toolState = part.state as {
+            status?: string
+            output?: unknown
+            input?: Record<string, any>
+        }
+        if (
+            toolState.status === "completed" &&
+            part.tool !== "question" &&
+            part.tool !== "edit" &&
+            part.tool !== "write"
+        ) {
+            changed = true
+            return {
+                ...part,
+                state: { ...part.state, output: PRUNED_TOOL_OUTPUT_REPLACEMENT },
+            }
+        }
+        if (
+            toolState.status === "completed" &&
+            part.tool === "question" &&
+            toolState.input?.questions !== undefined
+        ) {
+            changed = true
+            return {
+                ...part,
+                state: {
+                    ...part.state,
+                    input: { ...toolState.input, questions: PRUNED_QUESTION_INPUT_REPLACEMENT },
+                },
+            }
+        }
+        if (
+            toolState.status === "error" &&
+            toolState.input &&
+            typeof toolState.input === "object"
+        ) {
+            let replaced = false
+            const input = { ...toolState.input }
+            for (const key of Object.keys(input)) {
+                if (typeof input[key] === "string") {
+                    input[key] = PRUNED_TOOL_ERROR_INPUT_REPLACEMENT
+                    replaced = true
+                }
+            }
+            if (replaced) {
+                changed = true
+                return { ...part, state: { ...part.state, input } }
+            }
+        }
+        return part
+    })
+    if (!changed) return countAllMessageTokens(message)
+    return countAllMessageTokens({ ...message, parts: liveParts } as WithParts)
+}
 
 export const prune = (
     state: SessionState,

@@ -68,17 +68,24 @@ test("toast formatting unwraps box tables and keeps lines within toast width", (
 
 test("notice description joins the first meaningful lines and skips bars", () => {
     const raw = [
-        "▣ DCP | -372K removed, +55.8K summary",
+        "▣ DCP Statistics",
         "",
         "│" + "█".repeat(20) + "⣿".repeat(10) + "░".repeat(20) + "│",
-        "▣ Compression #10 ~6.9K tokens removed",
-        "→ Topic: Shared runtime fix",
+        "Tokens saved: 372K",
+        "Third line",
     ].join("\n")
 
-    assert.equal(
-        formatNoticeDescription(raw),
-        "DCP | -372K removed, +55.8K summary · Compression #10 ~6.9K tokens removed",
-    )
+    assert.equal(formatNoticeDescription(raw), "DCP Statistics · Tokens saved: 372K")
+})
+
+test("compression notice description only keeps per-compression metrics", () => {
+    const raw = [
+        "░░░░░░░░░░░░░░████░░░░░░░█░░░░░░░██░░░░░░███░░████",
+        "▣ Compression #19 -2.8K removed, +1K summary",
+        "→ Topic: HF download started; Bel run docs",
+        "→ Items: 2 messages and 3 tools compressed",
+    ].join("\n")
+    assert.equal(formatNoticeDescription(raw), "Compression #19 -2.8K removed, +1K summary")
 })
 
 test("notice description truncates long lines on a word boundary", () => {

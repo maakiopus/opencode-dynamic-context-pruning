@@ -232,7 +232,7 @@ function resolveMessage(
         parsed.ref,
         parsed.ref,
     )
-    const selection = resolveSelection(searchContext, startReference, endReference)
+    const selection = resolveSelection(searchContext, startReference, endReference, state)
 
     if (isProtectedUserMessage(config, rawMessage)) {
         throw new SoftIssue("protected", parsed.ref, "protected message")

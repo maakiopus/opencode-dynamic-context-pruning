@@ -52,8 +52,15 @@ function cleanNoticeLine(raw: string): string {
     return line.replace(/^▣\s*/, "").trim()
 }
 
+function truncateNotice(text: string, maxLength: number): string {
+    if (text.length <= maxLength) return text
+    const cut = text.lastIndexOf(" ", maxLength - 1)
+    return `${text.slice(0, cut > 0 ? cut : maxLength - 1).trimEnd()}…`
+}
+
 // One-line transcript summary for a multi-line notification: the first two
 // meaningful lines joined with " · ", skipping borders, separators and bars.
+// Compression notices are reduced to the per-compression metrics line only.
 export function formatNoticeDescription(
     text: string,
     maxLength = NOTICE_DESCRIPTION_MAX_LENGTH,
@@ -65,12 +72,12 @@ export function formatNoticeDescription(
         if (!line) continue
         if (BOX_BORDER_ONLY.test(line) || BOX_SEPARATOR_ONLY.test(line) || BAR_ONLY.test(line))
             continue
-        lines.push(line.replace(/\s+/g, " "))
+        const compact = line.replace(/\s+/g, " ")
+        if (/^Compression #\d+/.test(compact)) return truncateNotice(compact, maxLength)
+        lines.push(compact)
     }
     const joined = lines.join(" · ") || "DCP update"
-    if (joined.length <= maxLength) return joined
-    const cut = joined.lastIndexOf(" ", maxLength - 1)
-    return `${joined.slice(0, cut > 0 ? cut : maxLength - 1).trimEnd()}…`
+    return truncateNotice(joined, maxLength)
 }
 
 // Short footer label for the active system-prompt nudge. The full reminder

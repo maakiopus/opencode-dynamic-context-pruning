@@ -58,6 +58,16 @@ export const isIgnoredUserMessage = (message: WithParts): boolean => {
     return true
 }
 
+// DCP's own synthetic nudges/notices are ignored for user-message protection
+// but remain removable when a compressed range covers them.
+export const isDcpSyntheticMessage = (message: WithParts): boolean => {
+    if (!isMessageWithInfo(message) || message.info.role !== "user") {
+        return false
+    }
+    const parts = Array.isArray(message.parts) ? message.parts : []
+    return parts.length > 0 && parts.every((part) => (part as any).dcpSynthetic === true)
+}
+
 export function isProtectedUserMessage(config: PluginConfig, message: WithParts): boolean {
     if (!isMessageWithInfo(message)) {
         return false

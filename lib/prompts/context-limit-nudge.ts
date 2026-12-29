@@ -9,6 +9,7 @@ If you are in the middle of a critical atomic operation, finish that atomic step
 
 SELECTION PROCESS
 Start from older, resolved history and capture as much stale context as safely possible in one pass.
+Choose a large closed range; a compression that frees only a few hundred tokens is rejected and wastes a turn.
 Avoid the newest active working messages unless it is clearly closed.
 
 SUMMARY REQUIREMENTS

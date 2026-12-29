@@ -2,12 +2,15 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
     AUTO_TRIGGER_ESCALATE_AFTER,
+    AUTO_TRIGGER_MAX_POSTS_PER_EPISODE,
     DANGER_CONTEXT_PERCENT,
     DANGER_FORCE_AFTER_REQUESTS,
     autoForceThreshold,
     autoTriggerLevel,
+    canPostAutoTrigger,
     isOverDangerContext,
     shouldAutoForce,
+    stalledSelfCompressTarget,
 } from "../lib/v2/danger"
 
 const NORMAL_THRESHOLD = 10
@@ -86,4 +89,42 @@ test("auto-trigger escalation boundary headrooms resolve deterministically", () 
     assert.equal(autoTriggerLevel(limit - 5_000, limit, count), 1)
     // One token below that boundary is the urgent tier.
     assert.equal(autoTriggerLevel(limit - 4_999, limit, count), 2)
+})
+
+test("auto-trigger transcript notices are capped per episode", () => {
+    assert.equal(canPostAutoTrigger(0), true)
+    assert.equal(canPostAutoTrigger(AUTO_TRIGGER_MAX_POSTS_PER_EPISODE - 1), true)
+    assert.equal(canPostAutoTrigger(AUTO_TRIGGER_MAX_POSTS_PER_EPISODE), false)
+    assert.equal(canPostAutoTrigger(AUTO_TRIGGER_MAX_POSTS_PER_EPISODE + 1), false)
+})
+
+test("stalled self-compress target guards state and uses effective max", () => {
+    const base = {
+        stalledNudges: true,
+        skipForState: false,
+        lastAssistantCompressed: false,
+        incomingEstimate: 167_000,
+        resolvedMax: 160_000,
+        modelContextLimit: 200_000,
+        summaryBufferTokens: 6000,
+    }
+    assert.equal(stalledSelfCompressTarget(base), 166_000)
+    assert.equal(stalledSelfCompressTarget({ ...base, stalledNudges: false }), undefined)
+    assert.equal(stalledSelfCompressTarget({ ...base, skipForState: true }), undefined)
+    assert.equal(stalledSelfCompressTarget({ ...base, lastAssistantCompressed: true }), undefined)
+    assert.equal(
+        stalledSelfCompressTarget({ ...base, incomingEstimate: 166_000 }),
+        undefined,
+        "effective max includes summary buffer",
+    )
+    assert.equal(
+        stalledSelfCompressTarget({
+            ...base,
+            summaryBufferTokens: 0,
+            incomingEstimate: 160_000,
+        }),
+        undefined,
+        "exact max is not over",
+    )
+    assert.equal(stalledSelfCompressTarget({ ...base, resolvedMax: undefined }), undefined)
 })

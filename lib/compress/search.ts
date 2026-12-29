@@ -1,7 +1,8 @@
 import type { SessionState, WithParts } from "../state"
 import { formatBlockRef, parseBoundaryId } from "../message-ids"
-import { isIgnoredUserMessage } from "../messages/query"
+import { isDcpSyntheticMessage, isIgnoredUserMessage } from "../messages/query"
 import { filterMessages } from "../messages/shape"
+import { countLiveMessageTokens } from "../messages/prune"
 import { countAllMessageTokens } from "../token-utils"
 import type { BoundaryReference, SearchContext, SelectionResolution } from "./types"
 
@@ -116,6 +117,7 @@ export function resolveSelection(
     context: SearchContext,
     startReference: BoundaryReference,
     endReference: BoundaryReference,
+    state?: SessionState,
 ): SelectionResolution {
     const startRawIndex = startReference.rawIndex
     const endRawIndex = endReference.rawIndex
@@ -132,7 +134,7 @@ export function resolveSelection(
         if (!rawMessage) {
             continue
         }
-        if (isIgnoredUserMessage(rawMessage)) {
+        if (isIgnoredUserMessage(rawMessage) && !isDcpSyntheticMessage(rawMessage)) {
             continue
         }
 
@@ -143,7 +145,12 @@ export function resolveSelection(
         }
 
         if (!messageTokenById.has(messageId)) {
-            messageTokenById.set(messageId, countAllMessageTokens(rawMessage))
+            messageTokenById.set(
+                messageId,
+                state
+                    ? countLiveMessageTokens(state, rawMessage)
+                    : countAllMessageTokens(rawMessage),
+            )
         }
 
         const parts = Array.isArray(rawMessage.parts) ? rawMessage.parts : []
@@ -250,7 +257,7 @@ function buildBoundaryLookup(
         if (!anchorMessage) {
             continue
         }
-        if (isIgnoredUserMessage(anchorMessage)) {
+        if (isIgnoredUserMessage(anchorMessage) && !isDcpSyntheticMessage(anchorMessage)) {
             continue
         }
 

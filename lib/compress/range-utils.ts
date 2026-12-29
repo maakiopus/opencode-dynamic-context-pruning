@@ -57,7 +57,7 @@ export function resolveRanges(
             normalizedEntry.startId,
             normalizedEntry.endId,
         )
-        const selection = resolveSelection(searchContext, startReference, endReference)
+        const selection = resolveSelection(searchContext, startReference, endReference, state)
 
         return {
             index,

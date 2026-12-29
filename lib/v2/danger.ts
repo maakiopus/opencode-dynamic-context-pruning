@@ -7,6 +7,40 @@
 export const DANGER_CONTEXT_PERCENT = 0.9
 export const DANGER_FORCE_AFTER_REQUESTS = 3
 
+// Cap transcript auto-trigger notices per episode. Repeating the same synthetic
+// steer message every few requests while a model ignores compression just adds
+// permanent tokens to the context it is asking to shrink.
+export const AUTO_TRIGGER_MAX_POSTS_PER_EPISODE = 3
+
+export function canPostAutoTrigger(autoForceCount: number): boolean {
+    return autoForceCount < AUTO_TRIGGER_MAX_POSTS_PER_EPISODE
+}
+
+export interface StalledFallbackInput {
+    stalledNudges: boolean
+    skipForState: boolean
+    lastAssistantCompressed: boolean
+    incomingEstimate: number
+    resolvedMax: number | undefined
+    modelContextLimit: number | undefined
+    summaryBufferTokens: number
+}
+
+// Target for the proactive self-compress fallback once auto-trigger notices
+// are exhausted. Returns undefined unless the previous episode actually
+// stalled, the current turn is eligible for DCP actions, and the incoming
+// request still exceeds the effective (summaryBuffer-extended) max.
+export function stalledSelfCompressTarget(input: StalledFallbackInput): number | undefined {
+    if (!input.stalledNudges || input.skipForState || input.lastAssistantCompressed)
+        return undefined
+    if (input.resolvedMax === undefined || input.modelContextLimit === undefined) return undefined
+    const effectiveMax = Math.min(
+        input.resolvedMax + input.summaryBufferTokens,
+        input.modelContextLimit,
+    )
+    return input.incomingEstimate > effectiveMax ? effectiveMax : undefined
+}
+
 // A missing or non-positive model limit means the danger margin cannot be
 // resolved, so the caller falls back to the normal force threshold.
 export function isOverDangerContext(used: number, modelContextLimit: number | undefined): boolean {

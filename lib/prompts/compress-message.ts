@@ -14,6 +14,7 @@ Directly quote short user instructions when that best preserves exact meaning.
 
 Yet be LEAN. Strip away the noise: failed attempts that led nowhere, verbose tool output, and repetition. What remains should be pure signal - golden nuggets of detail that preserve full understanding with zero ambiguity.
 If a message contains no significant technical decisions, code changes, or user requirements, produce a minimal one-line summary rather than a detailed one.
+Near the context limit, a batch that saves only a few hundred tokens is rejected: prefer a larger batch of stale messages and keep every summary short.
 
 MESSAGE IDS
 You specify individual raw messages by ID using the injected IDs visible in the conversation:
