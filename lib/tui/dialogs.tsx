@@ -597,13 +597,14 @@ export function DcpSettingsDialog(props: {
             paddingBottom={1}
             gap={1}
         >
-            <box flexDirection="row" justifyContent="space-between">
-                <text fg={theme.primary}>
+            <box flexDirection="row" justifyContent="space-between" flexShrink={0} minHeight={1}>
+                <text fg={theme.text} wrapMode="none">
                     <b>Dynamic Context Compression</b>
                 </text>
                 <text
                     fg={theme.textMuted}
                     flexShrink={0}
+                    wrapMode="none"
                     onMouseUp={() => props.api.ui.dialog.clear()}
                 >
                     esc
