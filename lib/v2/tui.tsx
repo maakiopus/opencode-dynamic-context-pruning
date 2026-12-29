@@ -596,7 +596,6 @@ export async function setup(ctx: Plugin.Context) {
             <box
                 width="100%"
                 flexDirection="column"
-                paddingTop={1}
                 gap={0}
                 onSizeChange={function (this: BoxRenderable) {
                     setWidth(Math.max(1, this.width))
@@ -622,7 +621,7 @@ export async function setup(ctx: Plugin.Context) {
                         }
                     >
                         {(data: () => Snapshot) => (
-                            <box width="100%" flexDirection="column" paddingTop={1} gap={0}>
+                            <box width="100%" flexDirection="column" gap={0}>
                                 <box flexDirection="row" gap={0}>
                                     <For each={bar()}>
                                         {(part) => <text fg={part.color}>{part.text}</text>}
@@ -671,7 +670,7 @@ export async function setup(ctx: Plugin.Context) {
                                         targets
                                     </text>
                                 </box>
-                                <box width="100%" flexDirection="column" paddingTop={1} gap={0}>
+                                <box width="100%" flexDirection="column" gap={0}>
                                     <For each={breakdownRows()}>
                                         {(row) => (
                                             <box
@@ -693,15 +692,15 @@ export async function setup(ctx: Plugin.Context) {
                             </box>
                         )}
                     </Show>
+                    <box width="100%" flexDirection="row" flexWrap="wrap" gap={2}>
+                        <box onMouseUp={() => void open()}>
+                            <text fg={theme().textMuted}>Open panel</text>
+                        </box>
+                        <box onMouseUp={() => void open("stats")}>
+                            <text fg={theme().textMuted}>Stats</text>
+                        </box>
+                    </box>
                 </Show>
-                <box width="100%" flexDirection="row" flexWrap="wrap" gap={2} paddingTop={1}>
-                    <box onMouseUp={() => void open()}>
-                        <text fg={theme().textMuted}>Open panel</text>
-                    </box>
-                    <box onMouseUp={() => void open("stats")}>
-                        <text fg={theme().textMuted}>Stats</text>
-                    </box>
-                </box>
             </box>
         )
     }
