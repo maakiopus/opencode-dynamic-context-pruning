@@ -55,6 +55,7 @@ export interface SelfCompressDeps {
 export interface SelfCompressResult {
     blocksCreated: number
     compressedTokens: number
+    savedTokens: number
 }
 
 export interface MessageChunk {
@@ -448,5 +449,5 @@ export async function selfCompressOverLimit(deps: SelfCompressDeps): Promise<Sel
             minSavings,
         })
     }
-    return { blocksCreated, compressedTokens }
+    return { blocksCreated, compressedTokens, savedTokens: totalSavings }
 }

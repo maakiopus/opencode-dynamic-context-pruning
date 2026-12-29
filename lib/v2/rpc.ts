@@ -82,6 +82,15 @@ export const rpc = {
             }),
         },
         manual: { input: session.extend({ enabled: z.boolean() }), output: z.object({}) },
+        recover: {
+            input: session,
+            output: z.object({
+                blocksCreated: z.number(),
+                compressedTokens: z.number(),
+                savedTokens: z.number(),
+                nativeCompaction: z.boolean(),
+            }),
+        },
         // Global settings: applied in memory and persisted to dcp.jsonc.
         // Model override fields apply to modelKey only (null removes).
         configure: {

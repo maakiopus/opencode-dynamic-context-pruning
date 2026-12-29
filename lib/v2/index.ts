@@ -10,6 +10,12 @@ import { Logger } from "../logger"
 import { PromptStore } from "../prompts/store"
 import { createCompressMessageTool, createCompressRangeTool } from "../compress"
 import { attachCompressionDuration } from "../compress/state"
+import {
+    canAutoRecover,
+    recoverContext,
+    shouldStartOverflowRecovery,
+    type RecoveryResult,
+} from "../compress/recovery"
 import { createCommandExecuteHandler, createSystemPromptHandler } from "../hooks"
 import {
     createSessionState,
@@ -45,6 +51,8 @@ import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
 import { rpc, type NotifyPayload } from "./rpc"
 import { formatContextFooter, formatNudgeDescription, report } from "./report"
+import { requestHostCompact } from "./host"
+import { formatTokenCount } from "../ui/utils"
 import {
     AUTO_TRIGGER_MAX_POSTS_PER_EPISODE,
     autoTriggerLevel,
@@ -69,6 +77,9 @@ const NUDGE_FORCE_AFTER_REQUESTS = 10
 // session stays over the model limit, so an under-reduction cannot hammer the
 // model with summarization calls on every request.
 const SELF_COMPRESS_COOLDOWN_MS = 15_000
+
+// Automatic post-overflow recovery cooldown per session.
+const OVERFLOW_RECOVERY_COOLDOWN_MS = 30_000
 
 export async function setup(ctx: Plugin.Context) {
     const warnings = {
@@ -177,6 +188,7 @@ export async function setup(ctx: Plugin.Context) {
     // Last self-compression timestamp per session, so an over-limit session is
     // not re-summarized on every request while it stays above the model limit.
     const selfCompressLastRun = new Map<string, number>()
+    const overflowRecoveryLast = new Map<string, number>()
 
     async function postIgnoredMessage(sessionID: string, text: string) {
         const servicePath = join(
@@ -302,6 +314,68 @@ export async function setup(ctx: Plugin.Context) {
         if (state.compressPermission === "deny") throw new Error("DCP compression is denied")
     }
 
+    async function runNativeCompact(sessionID: string): Promise<boolean> {
+        return requestHostCompact(sessionID, { logger })
+    }
+
+    async function recoverSession(
+        sessionID: string,
+        options: { automatic?: boolean } = {},
+    ): Promise<RecoveryResult> {
+        return serial(sessionID, async () => {
+            const { state, session, messages } = await load(sessionID)
+            if (options.automatic) {
+                const blocked =
+                    (state.isSubAgent && !config.experimental.allowSubAgents) ||
+                    state.compressPermission === "deny"
+                if (
+                    !canAutoRecover({
+                        selfCompress: config.compress.selfCompress,
+                        manualMode: !!state.manualMode,
+                        blocked,
+                    })
+                ) {
+                    return {
+                        blocksCreated: 0,
+                        compressedTokens: 0,
+                        savedTokens: 0,
+                        usedNativeCompaction: false,
+                    }
+                }
+            } else {
+                allowed(state)
+            }
+            syncCompressionBlocks(state, logger, messages)
+            const info = getModelInfo(messages)
+            const providerID = info.providerId ?? session.model?.providerID
+            const modelID = info.modelId ?? session.model?.id
+            if (providerID && modelID) {
+                const catalogLimit = limits.get(`${providerID}/${modelID}`)
+                if (catalogLimit !== undefined) state.modelContextLimit = catalogLimit
+            }
+            const result = await recoverContext({
+                state,
+                logger,
+                messages,
+                tailTokens: config.compress.selfCompressTailTokens,
+                mode: config.compress.mode,
+                generateText: async (prompt) => {
+                    if (!providerID || !modelID) {
+                        throw new Error("DCP recovery requires a model on the session")
+                    }
+                    const { text } = await ctx.generate.text({
+                        prompt,
+                        model: { providerID, id: modelID },
+                    })
+                    return text
+                },
+                nativeCompact: () => runNativeCompact(sessionID),
+            })
+            if (result.blocksCreated > 0) await saveSessionState(state, logger)
+            return result
+        })
+    }
+
     // permission.assert exists from OpenCode 2.0.29; the plugin types used here predate it.
     const permission = ctx.permission as typeof ctx.permission & {
         assert?: (input: {
@@ -321,7 +395,45 @@ export async function setup(ctx: Plugin.Context) {
     })
     // Models echo DCP's tags at the end of their replies. V2 has no hook for finished text,
     // so the reply is cleaned on the wire for both Responses and Chat Completions streams.
-    await ctx.session.hook("http.response", (event) => {
+    await ctx.session.hook("http.response", async (event) => {
+        if (!event.response.ok) {
+            if (event.kind !== "primary" || event.response.status < 400) return
+            let bodyText = ""
+            try {
+                bodyText = await event.response.clone().text()
+            } catch {
+                return
+            }
+            const now = Date.now()
+            const last = overflowRecoveryLast.get(event.sessionID) ?? 0
+            if (
+                !shouldStartOverflowRecovery(
+                    event.response.status,
+                    bodyText,
+                    last,
+                    now,
+                    OVERFLOW_RECOVERY_COOLDOWN_MS,
+                )
+            )
+                return
+            overflowRecoveryLast.set(event.sessionID, now)
+            void recoverSession(event.sessionID, { automatic: true })
+                .then((result) =>
+                    logger.info("DCP overflow recovery completed", {
+                        sessionID: event.sessionID,
+                        blocks: result.blocksCreated,
+                        savedTokens: result.savedTokens,
+                        nativeCompaction: result.usedNativeCompaction,
+                    }),
+                )
+                .catch((error) =>
+                    logger.warn("DCP overflow recovery failed", {
+                        sessionID: event.sessionID,
+                        error: error instanceof Error ? error.message : String(error),
+                    }),
+                )
+            return
+        }
         if (!event.response.body) return
         let pathname: string
         try {
@@ -731,36 +843,79 @@ export async function setup(ctx: Plugin.Context) {
     }
     if (config.commands.enabled)
         await ctx.command.transform((editor) => {
-            for (const name of ["dcp", "dcp-compress"])
+            for (const name of ["dcp", "dcp-compress", "dcp-recover"])
                 editor.add({
                     name,
                     description:
                         name === "dcp"
                             ? "Open the DCP panel or run DCP commands"
-                            : "Trigger DCP manual compression",
+                            : name === "dcp-recover"
+                              ? "Recover a full context by self-compressing or native compact"
+                              : "Trigger DCP manual compression",
                     execute: async (invocation) => {
-                        if (name === "dcp") {
-                            const subcommand = invocation.prompt.text
-                                .trim()
-                                .split(/\s+/)[0]
-                                ?.toLowerCase()
-                            if (!subcommand || subcommand === "context" || subcommand === "stats") {
-                                const page =
-                                    subcommand === "context" || subcommand === "stats"
-                                        ? subcommand
-                                        : "panel"
-                                await emitPanel?.(invocation.sessionID, page)
-                                return
-                            }
+                        const subcommand = invocation.prompt.text
+                            .trim()
+                            .split(/\s+/)[0]
+                            ?.toLowerCase()
+                        if (
+                            name === "dcp" &&
+                            (!subcommand || subcommand === "context" || subcommand === "stats")
+                        ) {
+                            const page =
+                                subcommand === "context" || subcommand === "stats"
+                                    ? subcommand
+                                    : "panel"
+                            await emitPanel?.(invocation.sessionID, page)
+                            return
+                        }
+                        if (
+                            name === "dcp-recover" ||
+                            (name === "dcp" && subcommand === "recover")
+                        ) {
+                            const result = await recoverSession(invocation.sessionID)
+                            const message =
+                                result.blocksCreated > 0
+                                    ? `DCP recovery: self-compressed ${result.blocksCreated} block(s), freed ~${formatTokenCount(result.savedTokens, true)} tokens`
+                                    : result.usedNativeCompaction
+                                      ? "DCP recovery: native compaction started"
+                                      : "DCP recovery: no compressible context found"
+                            await report(
+                                logger,
+                                message,
+                                invocation.sessionID,
+                                {
+                                    title: "DCP",
+                                    variant:
+                                        result.blocksCreated > 0 || result.usedNativeCompaction
+                                            ? "success"
+                                            : "warning",
+                                    duration: 6000,
+                                },
+                                notify,
+                            )
+                            return
+                        }
+                        if (name === "dcp" && subcommand === "compact") {
+                            const compacted = await runNativeCompact(invocation.sessionID)
+                            await report(
+                                logger,
+                                compacted
+                                    ? "DCP: native compaction started"
+                                    : "DCP: native compaction unavailable",
+                                invocation.sessionID,
+                                {
+                                    title: "DCP",
+                                    variant: compacted ? "success" : "warning",
+                                    duration: 6000,
+                                },
+                                notify,
+                            )
+                            return
                         }
                         const trigger = await serial(invocation.sessionID, async () => {
                             const { state } = await load(invocation.sessionID)
                             const permission =
                                 state.compressPermission ?? config.compress.permission
-                            const subcommand = invocation.prompt.text
-                                .trim()
-                                .split(/\s+/)[0]
-                                ?.toLowerCase()
                             if (name === "dcp-compress" || subcommand === "compress") allowed(state)
                             const previousManualMode = state.manualMode
                             const output = { parts: [] }
@@ -877,6 +1032,15 @@ export async function setup(ctx: Plugin.Context) {
                 await saveSessionState(state, logger)
                 return {}
             }),
+        recover: async ({ sessionID }) => {
+            const result = await recoverSession(sessionID)
+            return {
+                blocksCreated: result.blocksCreated,
+                compressedTokens: result.compressedTokens,
+                savedTokens: result.savedTokens,
+                nativeCompaction: result.usedNativeCompaction,
+            }
+        },
         configure: ({ sessionID, ...patch }) =>
             serial(sessionID, async () => {
                 // Reject min > max before mutating anything. Only same-kind
@@ -1154,5 +1318,6 @@ export async function setup(ctx: Plugin.Context) {
         nudgeEpisodes.clear()
         modelLimitKeys.clear()
         selfCompressLastRun.clear()
+        overflowRecoveryLast.clear()
     }
 }

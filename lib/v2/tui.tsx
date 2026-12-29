@@ -365,6 +365,40 @@ export async function setup(ctx: Plugin.Context) {
                       },
                   ]
                 : []),
+            ...(snap.canCompress
+                ? [
+                      {
+                          id: "recover",
+                          title: "Recover context",
+                          description:
+                              "Self-compress older content immediately without waiting for the model; falls back to native /compact if self-compress finds no savings.",
+                          category: "Session" as const,
+                          kind: "action" as const,
+                          value: "Run",
+                          onSelect: () => {
+                              void client
+                                  .recover({ sessionID }, options())
+                                  .then((res) => {
+                                      toast({
+                                          title: "DCP",
+                                          message:
+                                              res.blocksCreated > 0
+                                                  ? `Recovered ~${formatTokenCount(res.savedTokens, true)} tokens across ${res.blocksCreated} block(s)`
+                                                  : res.nativeCompaction
+                                                    ? "Native compaction started"
+                                                    : "No compressible context found",
+                                          variant:
+                                              res.blocksCreated > 0 || res.nativeCompaction
+                                                  ? "success"
+                                                  : "warning",
+                                          duration: 5000,
+                                      })
+                                  })
+                                  .catch(errorToast)
+                          },
+                      },
+                  ]
+                : []),
             {
                 id: "context",
                 title: "Context",
