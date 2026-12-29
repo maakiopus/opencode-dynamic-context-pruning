@@ -296,6 +296,13 @@ export function applyAnchoredNudges(
         appendNudgeText(nudges, candidate)
         kinds.push(candidateKinds[index])
     })
+    const noticeGuidance =
+        typeof config.compress.noticeGuidance === "string"
+            ? config.compress.noticeGuidance.trim()
+            : ""
+    if (noticeGuidance && nudges.length > 0) {
+        nudges[0] = appendGuidanceToDcpTag(nudges[0], noticeGuidance)
+    }
     state.systemPromptNudge =
         nudges.length > 0 ? { sessionId: state.sessionId, text: nudges.join("\n\n"), kinds } : null
 }

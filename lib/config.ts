@@ -32,6 +32,7 @@ export interface CompressConfig {
     modelMaxLimits?: Record<string, number | `${number}%`>
     modelMinLimits?: Record<string, number | `${number}%`>
     nudgeFrequency: number
+    noticeGuidance: string
     iterationNudgeThreshold: number
     nudgeForce: "strong" | "soft"
     protectedTools: string[]
@@ -133,6 +134,7 @@ export const VALID_CONFIG_KEYS = new Set([
     "compress.modelMaxLimits",
     "compress.modelMinLimits",
     "compress.nudgeFrequency",
+    "compress.noticeGuidance",
     "compress.iterationNudgeThreshold",
     "compress.nudgeForce",
     "compress.protectedTools",
@@ -442,6 +444,17 @@ export function validateConfigTypes(config: Record<string, any>): ValidationErro
             }
 
             if (
+                compress.noticeGuidance !== undefined &&
+                typeof compress.noticeGuidance !== "string"
+            ) {
+                errors.push({
+                    key: "compress.noticeGuidance",
+                    expected: "string",
+                    actual: typeof compress.noticeGuidance,
+                })
+            }
+
+            if (
                 compress.iterationNudgeThreshold !== undefined &&
                 typeof compress.iterationNudgeThreshold !== "number"
             ) {
@@ -701,7 +714,7 @@ function showConfigWarnings(
     }, 7000)
 }
 
-const defaultConfig: PluginConfig = {
+export const defaultConfig: PluginConfig = {
     enabled: true,
     debug: false,
     pruneNotification: "detailed",
@@ -732,6 +745,8 @@ const defaultConfig: PluginConfig = {
         maxContextLimit: 100000,
         minContextLimit: 50000,
         nudgeFrequency: 5,
+        noticeGuidance:
+            "Keep todos current; save durable decisions, preferences and knowledge via OpenViking.",
         iterationNudgeThreshold: 15,
         nudgeForce: "soft",
         protectedTools: [...COMPRESS_DEFAULT_PROTECTED_TOOLS],
@@ -1029,6 +1044,7 @@ function mergeCompress(
         modelMaxLimits: { ...base.modelMaxLimits, ...override.modelMaxLimits },
         modelMinLimits: { ...base.modelMinLimits, ...override.modelMinLimits },
         nudgeFrequency: override.nudgeFrequency ?? base.nudgeFrequency,
+        noticeGuidance: override.noticeGuidance ?? base.noticeGuidance,
         iterationNudgeThreshold: override.iterationNudgeThreshold ?? base.iterationNudgeThreshold,
         nudgeForce: override.nudgeForce ?? base.nudgeForce,
         protectedTools: [...new Set([...base.protectedTools, ...(override.protectedTools ?? [])])],

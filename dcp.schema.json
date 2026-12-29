@@ -218,6 +218,11 @@
                     "minimum": 1,
                     "description": "How often the context-limit nudge fires when above maxContextLimit (1 = every fetch, 5 = every 5th fetch)"
                 },
+                "noticeGuidance": {
+                    "type": "string",
+                    "default": "Keep todos current; save durable decisions, preferences and knowledge via OpenViking.",
+                    "description": "Short extra guidance appended once to DCP system-prompt nudges and transcript reminders. Set to \"\" to disable."
+                },
                 "iterationNudgeThreshold": {
                     "type": "number",
                     "default": 15,
@@ -268,6 +273,7 @@
                 "maxContextLimit": 100000,
                 "minContextLimit": 50000,
                 "nudgeFrequency": 5,
+                "noticeGuidance": "Keep todos current; save durable decisions, preferences and knowledge via OpenViking.",
                 "iterationNudgeThreshold": 15,
                 "nudgeForce": "soft",
                 "protectedTools": [],

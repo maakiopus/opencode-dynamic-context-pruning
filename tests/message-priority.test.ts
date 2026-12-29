@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import type { PluginConfig } from "../lib/config"
+import { defaultConfig, type PluginConfig } from "../lib/config"
 import { Logger } from "../lib/logger"
 import { assignMessageRefs } from "../lib/message-ids"
 import { injectMessageIds } from "../lib/messages/inject/inject"
@@ -1051,4 +1051,38 @@ test("injectMessageIds skips assistant with empty text part (issue #463)", () =>
         "",
         "empty text part should remain untouched",
     )
+})
+
+test("notice guidance appends once inside the nudge and can be disabled", () => {
+    const sessionID = "ses_notice_guidance"
+    const messages: WithParts[] = [
+        buildMessage("msg-user-1", "user", sessionID, "Hello", 1),
+        buildMessage("msg-assistant-1", "assistant", sessionID, "Working", 2),
+    ]
+    const state = createSessionState()
+    const config = buildConfig("range")
+    config.compress.noticeGuidance = defaultConfig.compress.noticeGuidance
+    assignMessageRefs(state, messages)
+    state.nudges.contextLimitAnchors.add("msg-assistant-1")
+    const prompts = {
+        system: "",
+        compressRange: "",
+        compressMessage: "",
+        contextLimitNudge: "<dcp-system-reminder>Base context nudge</dcp-system-reminder>",
+        turnNudge: "<dcp-system-reminder>Base turn nudge</dcp-system-reminder>",
+        iterationNudge: "<dcp-system-reminder>Base iteration nudge</dcp-system-reminder>",
+    }
+
+    applyAnchoredNudges(state, config, messages, prompts)
+    const nudge = state.systemPromptNudge?.text ?? ""
+    assert.equal(nudge.match(/OpenViking/g)?.length, 1)
+    assert.match(nudge, /via OpenViking\.\n<\/dcp-system-reminder>/)
+
+    config.compress.noticeGuidance = ""
+    applyAnchoredNudges(state, config, messages, prompts)
+    assert.doesNotMatch(state.systemPromptNudge?.text ?? "", /OpenViking/)
+
+    config.compress.noticeGuidance = 42 as unknown as string
+    applyAnchoredNudges(state, config, messages, prompts)
+    assert.match(state.systemPromptNudge?.text ?? "", /Base context nudge/)
 })

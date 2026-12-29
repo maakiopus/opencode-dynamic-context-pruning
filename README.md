@@ -151,6 +151,9 @@ Each level overrides the previous, so project settings take priority over global
         // anchor while over maxContextLimit. Lower = the compress nudge
         // re-fires sooner.
         "nudgeFrequency": 5,
+        // Short guidance appended once to DCP compression reminders
+        // (system-prompt nudges and transcript reminders). Set "" to disable.
+        "noticeGuidance": "Keep todos current; save durable decisions, preferences and knowledge via OpenViking.",
         // Start adding compression reminders after this many
         // messages have happened since the last user message
         "iterationNudgeThreshold": 15,
