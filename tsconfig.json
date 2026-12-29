@@ -21,6 +21,6 @@
         "jsxImportSource": "@opentui/solid",
         "types": ["node"]
     },
-    "include": ["index.ts", "tui.tsx", "lib/**/*"],
+    "include": ["index.ts", "tui-source.tsx", "lib/**/*"],
     "exclude": ["node_modules", "dist", "logs"]
 }

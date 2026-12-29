@@ -19,13 +19,13 @@
             "import": "./dist/index.js"
         },
         "./tui": {
-            "types": "./dist/tui.d.ts",
-            "import": "./tui.tsx"
+            "types": "./tui-source.tsx",
+            "import": "./dist/tui.js"
         }
     },
     "scripts": {
         "clean": "rm -rf dist",
-        "build": "npm run clean && tsup && tsc --emitDeclarationOnly",
+        "build": "npm run clean && tsup && tsc --emitDeclarationOnly && cp node_modules/tiktoken/lite/tiktoken_bg.wasm dist/tiktoken_bg.wasm",
         "verify:package": "node scripts/verify-package.mjs",
         "check:package": "npm run build && npm run verify:package",
         "prepublishOnly": "npm run check:package",
@@ -65,7 +65,8 @@
         "@opentui/core": "^0.4.5",
         "@opentui/solid": "^0.4.5",
         "jsonc-parser": "^3.3.1",
-        "solid-js": "^1.9.12"
+        "solid-js": "^1.9.12",
+        "zod": "4.6.7"
     },
     "devDependencies": {
         "@opencode-ai/plugin": "^1.18.29",
@@ -92,6 +93,7 @@
         "lib/",
         "server.js",
         "tui.tsx",
+        "tui-source.tsx",
         "README.md",
         "LICENSE"
     ]

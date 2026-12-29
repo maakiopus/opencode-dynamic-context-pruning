@@ -16,8 +16,10 @@ const builtinNames = new Set([
 const requiredRepoFiles = [
     "dist/index.js",
     "dist/index.d.ts",
-    "dist/tui.d.ts",
+    "dist/tui.js",
+    "dist/tiktoken_bg.wasm",
     "tui.tsx",
+    "tui-source.tsx",
     "server.js",
     "README.md",
     "LICENSE",
@@ -27,8 +29,10 @@ const requiredTarballFiles = [
     "package.json",
     "dist/index.js",
     "dist/index.d.ts",
-    "dist/tui.d.ts",
+    "dist/tui.js",
+    "dist/tiktoken_bg.wasm",
     "tui.tsx",
+    "tui-source.tsx",
     "server.js",
     "README.md",
     "LICENSE",
@@ -77,12 +81,12 @@ function assertPackageJsonShape() {
         fail("expected package.json exports['./server'].import to be './dist/index.js'")
     }
 
-    if (pkg.exports?.["./tui"]?.import !== "./tui.tsx") {
-        fail("expected package.json exports['./tui'].import to be './tui.tsx'")
+    if (pkg.exports?.["./tui"]?.import !== "./dist/tui.js") {
+        fail("expected package.json exports['./tui'].import to be './dist/tui.js'")
     }
 
     const files = Array.isArray(pkg.files) ? pkg.files : []
-    for (const entry of ["dist/", "lib/", "tui.tsx", "README.md", "LICENSE"]) {
+    for (const entry of ["dist/", "lib/", "tui.tsx", "tui-source.tsx", "README.md", "LICENSE"]) {
         if (!files.includes(entry)) {
             fail(`package.json files must include ${entry}`)
         }

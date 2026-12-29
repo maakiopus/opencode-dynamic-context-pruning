@@ -1,10 +1,15 @@
 import { defineConfig } from "tsup"
 
 export default defineConfig({
-    entry: ["index.ts"],
+    entry: { index: "index.ts", tui: "tui-source.tsx" },
     format: ["esm"],
+    splitting: false,
     dts: false,
     clean: true,
     sourcemap: true,
-    noExternal: ["jsonc-parser"], // Bundle this to fix its broken ESM imports
+    // Host TUI provides its own @opentui/solid / core / solid-js runtime;
+    // bundling them duplicates env-var registrations.
+    external: ["@opentui/core", "@opentui/solid", "solid-js"],
+    // Bundle remaining npm deps so runtime needs no node_modules.
+    noExternal: ["@anthropic-ai/tokenizer", "@opencode-ai/sdk", "jsonc-parser", "zod"],
 })
