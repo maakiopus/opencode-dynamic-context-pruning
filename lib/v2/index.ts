@@ -182,11 +182,11 @@ export async function setup(ctx: Plugin.Context) {
             autoForceCount: number
         }
     >()
-    // Transcript reminders are deduped per phase: one synthetic reminder can
-    // contain several active nudge kinds, and the same kind is not reposted on
-    // every user turn while the system-prompt nudge already carries it. A
+    // Transcript reminders are grouped per phase: one synthetic reminder
+    // carries the active nudge kinds instead of posting a line per kind or per
+    // user turn while the system-prompt nudge already carries them. A
     // successful compression or native compaction starts a fresh phase.
-    const reminderKinds = new Map<string, { kinds: Set<string>; lastCompaction: number }>()
+    const reminderPhases = new Map<string, { posted: boolean; lastCompaction: number }>()
     // Last self-compression timestamp per session, so an over-limit session is
     // not re-summarized on every request while it stays above the model limit.
     const selfCompressLastRun = new Map<string, number>()
@@ -663,19 +663,16 @@ export async function setup(ctx: Plugin.Context) {
                 // the nudge is confirmed injected into the request.
                 if (kind === "context") {
                     if (lastAssistant && messageHasCompress(lastAssistant)) {
-                        reminderKinds.delete(event.sessionID)
+                        reminderPhases.delete(event.sessionID)
                     }
                     if (!nudgeActive || !nudge) {
                         nudgeEpisodes.delete(event.sessionID)
                     } else if (confirmedNudge) {
                         const activeKinds = new Set(nudge.kinds)
-                        let reminder = reminderKinds.get(event.sessionID)
+                        let reminder = reminderPhases.get(event.sessionID)
                         if (!reminder || reminder.lastCompaction !== state.lastCompaction) {
-                            reminder = {
-                                kinds: new Set<string>(),
-                                lastCompaction: state.lastCompaction,
-                            }
-                            reminderKinds.set(event.sessionID, reminder)
+                            reminder = { posted: false, lastCompaction: state.lastCompaction }
+                            reminderPhases.set(event.sessionID, reminder)
                         }
                         let episode = nudgeEpisodes.get(event.sessionID)
                         if (!episode) {
@@ -694,11 +691,10 @@ export async function setup(ctx: Plugin.Context) {
                             episode.totalRequests,
                             NUDGE_FORCE_AFTER_REQUESTS,
                         )
-                        const hasNewKind = [...activeKinds].some((k) => !reminder.kinds.has(k))
-                        // The system-prompt nudge stays active every request, so only
-                        // post a transcript reminder when a new nudge kind appears.
-                        if (!willAutoForce && hasNewKind) {
-                            for (const kind of activeKinds) reminder.kinds.add(kind)
+                        // The system-prompt nudge stays active every request, so
+                        // post one grouped transcript reminder per compression phase.
+                        if (!willAutoForce && !reminder.posted) {
+                            reminder.posted = true
                             try {
                                 await ctx.session.synthetic({
                                     sessionID: event.sessionID,
@@ -1327,7 +1323,7 @@ export async function setup(ctx: Plugin.Context) {
         limits.clear()
         lastFooter.clear()
         nudgeEpisodes.clear()
-        reminderKinds.clear()
+        reminderPhases.clear()
         modelLimitKeys.clear()
         selfCompressLastRun.clear()
         overflowRecoveryLast.clear()
