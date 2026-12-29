@@ -1,7 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import type { Plugin } from "@opencode/plugin/tui"
-import { Show, createSignal } from "solid-js"
+import type { BoxRenderable } from "@opentui/core"
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js"
 import { formatTokenCount } from "../ui/utils"
+import { formatRatio } from "../tui/format"
 import {
     ContextDialog,
     DcpSettingsDialog,
@@ -9,7 +11,7 @@ import {
     StatsDialog,
     StatusDialog,
 } from "../tui/dialogs"
-import type { ViewApi } from "../tui/types"
+import type { Theme, ViewApi } from "../tui/types"
 import { rpc } from "./rpc"
 import { panelTheme } from "./theme"
 
@@ -444,6 +446,265 @@ export async function setup(ctx: Plugin.Context) {
         ]
         showMedium(() => <DcpSettingsDialog api={api} settings={settings} />)
     }
+    const [sidebarSnapshots, setSidebarSnapshots] = createSignal<Record<string, Snapshot>>({})
+    const [sidebarErrors, setSidebarErrors] = createSignal<Record<string, string>>({})
+    const sidebarSessionIds = new Set<string>()
+    const sidebarCachedSessions = new Set<string>()
+    const sidebarLastFetch = new Map<string, number>()
+    const sidebarInFlight = new Set<string>()
+    const sidebarRequestToken = new Map<string, number>()
+    let disposed = false
+    function dropSidebarSession(sessionID: string) {
+        sidebarSessionIds.delete(sessionID)
+        sidebarCachedSessions.delete(sessionID)
+        sidebarLastFetch.delete(sessionID)
+        sidebarRequestToken.delete(sessionID)
+        setSidebarSnapshots((previous) => {
+            if (!(sessionID in previous)) return previous
+            const next = { ...previous }
+            delete next[sessionID]
+            return next
+        })
+        setSidebarErrors((previous) => {
+            if (!(sessionID in previous)) return previous
+            const next = { ...previous }
+            delete next[sessionID]
+            return next
+        })
+    }
+    const refreshSidebar = (sessionID: string) => {
+        if (disposed || !sidebarSessionIds.has(sessionID) || sidebarInFlight.has(sessionID)) return
+        const now = Date.now()
+        if (now - (sidebarLastFetch.get(sessionID) ?? 0) < 2000) return
+        sidebarLastFetch.set(sessionID, now)
+        const token = (sidebarRequestToken.get(sessionID) ?? 0) + 1
+        sidebarRequestToken.set(sessionID, token)
+        sidebarInFlight.add(sessionID)
+        void client
+            .snapshot({ sessionID }, options())
+            .then((data) => {
+                if (disposed || sidebarRequestToken.get(sessionID) !== token) return
+                sidebarCachedSessions.add(sessionID)
+                setSidebarSnapshots((previous) => ({ ...previous, [sessionID]: data }))
+                setSidebarErrors((previous) => {
+                    if (!(sessionID in previous)) return previous
+                    const next = { ...previous }
+                    delete next[sessionID]
+                    return next
+                })
+            })
+            .catch((cause) => {
+                if (disposed || sidebarRequestToken.get(sessionID) !== token) return
+                sidebarCachedSessions.add(sessionID)
+                setSidebarErrors((previous) => ({
+                    ...previous,
+                    [sessionID]: formatError(cause),
+                }))
+            })
+            .finally(() => {
+                sidebarInFlight.delete(sessionID)
+            })
+    }
+    const sidebarRefreshTimer = setInterval(() => {
+        if (disposed) return
+        for (const sessionID of [...sidebarSessionIds]) refreshSidebar(sessionID)
+    }, 2500)
+    function SidebarStats(props: { sessionID: string }) {
+        const [expanded, setExpanded] = createSignal(true)
+        const [width, setWidth] = createSignal(24)
+        let tracked: string | undefined
+        const snap = () => sidebarSnapshots()[props.sessionID] ?? null
+        const error = () => sidebarErrors()[props.sessionID]
+        const theme = () => panelTheme(ctx.theme)
+        const barWidth = () => Math.max(1, Math.floor(width()))
+        createEffect(() => {
+            const sessionID = props.sessionID
+            const isOpen = expanded()
+            if (tracked && tracked !== sessionID) {
+                dropSidebarSession(tracked)
+            } else if (!tracked) {
+                for (const cachedID of [...sidebarCachedSessions]) {
+                    if (cachedID !== sessionID) dropSidebarSession(cachedID)
+                }
+                for (const inflightID of [...sidebarRequestToken.keys()]) {
+                    if (inflightID !== sessionID) dropSidebarSession(inflightID)
+                }
+            }
+            tracked = sessionID
+            if (!isOpen) {
+                sidebarSessionIds.delete(sessionID)
+                return
+            }
+            sidebarSessionIds.add(sessionID)
+            refreshSidebar(sessionID)
+            onCleanup(() => {
+                sidebarSessionIds.delete(sessionID)
+            })
+        })
+        const total = () => Math.max(0, snap()?.context.total ?? 0)
+        const bar = () => {
+            const context = snap()?.context
+            const columns = barWidth()
+            if (!context || total() <= 0) {
+                return [{ text: "░".repeat(columns), color: theme().borderSubtle }]
+            }
+            const entries = [
+                { key: "system", value: context.system, color: theme().accent },
+                { key: "user", value: context.user, color: theme().primary },
+                { key: "assistant", value: context.assistant, color: theme().success },
+                { key: "tools", value: context.tools, color: theme().warning },
+            ]
+            let remaining = columns
+            const parts: Array<{ key: string; text: string; color: Theme["text"] }> = []
+            for (const [index, entry] of entries.entries()) {
+                const isLast = index === entries.length - 1
+                const segmentWidth = isLast
+                    ? remaining
+                    : Math.min(
+                          remaining,
+                          Math.round((Math.max(0, entry.value) / total()) * columns),
+                      )
+                if (segmentWidth > 0) {
+                    parts.push({
+                        key: entry.key,
+                        text: "█".repeat(segmentWidth),
+                        color: entry.color,
+                    })
+                    remaining -= segmentWidth
+                }
+            }
+            if (remaining > 0) {
+                parts.push({
+                    key: "empty",
+                    text: "░".repeat(remaining),
+                    color: theme().borderSubtle,
+                })
+            }
+            return parts
+        }
+        const breakdownRows = () => {
+            const context = snap()?.context
+            if (!context) return []
+            return [
+                { label: "System", value: context.system },
+                { label: "User", value: context.user },
+                { label: "Assistant", value: context.assistant },
+                { label: "Tools", value: context.tools },
+            ]
+        }
+        return (
+            <box
+                width="100%"
+                flexDirection="column"
+                paddingTop={1}
+                gap={0}
+                onSizeChange={function (this: BoxRenderable) {
+                    setWidth(Math.max(1, this.width))
+                }}
+            >
+                <box
+                    width="100%"
+                    flexDirection="row"
+                    gap={1}
+                    onMouseUp={() => setExpanded(!expanded())}
+                >
+                    <text fg={theme().text} wrapMode="none">
+                        {expanded() ? "▼" : "▶"} <b>DCP Stats</b>
+                    </text>
+                </box>
+                <Show when={expanded()}>
+                    <Show
+                        when={snap()}
+                        fallback={
+                            <text fg={theme().textMuted} wrapMode="none">
+                                {error() ? "Stats unavailable" : "Loading stats…"}
+                            </text>
+                        }
+                    >
+                        {(data: () => Snapshot) => (
+                            <box width="100%" flexDirection="column" paddingTop={1} gap={0}>
+                                <box flexDirection="row" gap={0}>
+                                    <For each={bar()}>
+                                        {(part) => <text fg={part.color}>{part.text}</text>}
+                                    </For>
+                                </box>
+                                <box
+                                    width="100%"
+                                    flexDirection="row"
+                                    justifyContent="space-between"
+                                >
+                                    <text fg={theme().textMuted}>Context</text>
+                                    <text fg={theme().textMuted}>~{formatTokenCount(total())}</text>
+                                </box>
+                                <box
+                                    width="100%"
+                                    flexDirection="row"
+                                    justifyContent="space-between"
+                                >
+                                    <text fg={theme().textMuted}>Saved</text>
+                                    <text fg={theme().textMuted}>
+                                        ~{formatTokenCount(data().stats.sessionTokens)}
+                                    </text>
+                                </box>
+                                <box
+                                    width="100%"
+                                    flexDirection="row"
+                                    justifyContent="space-between"
+                                >
+                                    <text fg={theme().textMuted}>Ratio</text>
+                                    <text fg={theme().textMuted}>
+                                        {formatRatio(
+                                            data().stats.sessionTokens,
+                                            data().stats.sessionSummaryTokens,
+                                        )}
+                                    </text>
+                                </box>
+                                <box
+                                    width="100%"
+                                    flexDirection="row"
+                                    justifyContent="space-between"
+                                >
+                                    <text fg={theme().textMuted}>Pruned</text>
+                                    <text fg={theme().textMuted}>
+                                        {data().context.prunedToolCount +
+                                            data().context.prunedMessageCount}{" "}
+                                        targets
+                                    </text>
+                                </box>
+                                <box width="100%" flexDirection="column" paddingTop={1} gap={0}>
+                                    <For each={breakdownRows()}>
+                                        {(row) => (
+                                            <box
+                                                width="100%"
+                                                flexDirection="row"
+                                                justifyContent="space-between"
+                                            >
+                                                <text fg={theme().textMuted}>{row.label}</text>
+                                                <text fg={theme().textMuted}>
+                                                    ~{formatTokenCount(row.value)}
+                                                </text>
+                                            </box>
+                                        )}
+                                    </For>
+                                </box>
+                                <Show when={error()}>
+                                    <text fg={theme().warning}>Stats stale</text>
+                                </Show>
+                            </box>
+                        )}
+                    </Show>
+                </Show>
+                <box width="100%" flexDirection="row" flexWrap="wrap" gap={2} paddingTop={1}>
+                    <box onMouseUp={() => void open()}>
+                        <text fg={theme().textMuted}>Open panel</text>
+                    </box>
+                    <box onMouseUp={() => void open("stats")}>
+                        <text fg={theme().textMuted}>Stats</text>
+                    </box>
+                </box>
+            </box>
+        )
+    }
     const [reminders, setReminders] = createSignal<
         Readonly<Record<string, { text: string; warning: boolean }>>
     >({})
@@ -513,6 +774,10 @@ export async function setup(ctx: Plugin.Context) {
         append: "prompt.footer.status",
         render: ({ sessionID }) => <ReminderStatus sessionID={sessionID} />,
     })
+    const unregisterSidebar = ctx.ui.slot({
+        append: "sidebar.content",
+        render: (props) => <SidebarStats sessionID={props.sessionID} />,
+    })
     const unregisterApp = status.commands
         ? ctx.ui.slot({
               append: "app",
@@ -535,7 +800,17 @@ export async function setup(ctx: Plugin.Context) {
           })
         : undefined
     return () => {
+        disposed = true
+        clearInterval(sidebarRefreshTimer)
+        sidebarSessionIds.clear()
+        sidebarCachedSessions.clear()
+        sidebarLastFetch.clear()
+        sidebarInFlight.clear()
+        sidebarRequestToken.clear()
+        setSidebarSnapshots({})
+        setSidebarErrors({})
         unregisterFooter()
+        unregisterSidebar()
         unregisterApp?.()
         for (const unsubscribe of unsubscribers) unsubscribe()
     }

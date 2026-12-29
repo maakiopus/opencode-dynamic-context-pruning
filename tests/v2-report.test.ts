@@ -105,6 +105,12 @@ test("nudge descriptions name the reminder kind", () => {
     )
     assert.equal(
         formatNudgeDescription(
+            "<dcp-system-reminder>\nEvaluate the conversation for compressible ranges.\n\nYou've been iterating for a while after the last user message.\n</dcp-system-reminder>",
+        ),
+        "DCP: compressible ranges available · long iteration — compress closed work",
+    )
+    assert.equal(
+        formatNudgeDescription(
             "<dcp-system-reminder>\nEvaluate the conversation for compressible ranges.\n</dcp-system-reminder>",
         ),
         "DCP: compressible ranges available",

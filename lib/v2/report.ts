@@ -83,11 +83,13 @@ export function formatNoticeDescription(
 // Short footer label for the active system-prompt nudge. The full reminder
 // text stays model-facing in the system prompt; humans only need the kind.
 export function formatNudgeDescription(text: string): string {
+    const parts: string[] = []
     if (text.includes("MAX CONTEXT LIMIT REACHED"))
-        return "DCP: context limit reached — compress now"
+        parts.push("context limit reached — compress now")
     if (text.includes("Evaluate the conversation for compressible ranges"))
-        return "DCP: compressible ranges available"
-    if (text.includes("iterating for a while")) return "DCP: long iteration — compress closed work"
+        parts.push("compressible ranges available")
+    if (text.includes("iterating for a while")) parts.push("long iteration — compress closed work")
+    if (parts.length > 0) return `DCP: ${parts.join(" · ")}`
     const firstLine = text
         .replace(/<\/?dcp-system-reminder>/g, "")
         .split("\n")
