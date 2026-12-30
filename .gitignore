@@ -46,3 +46,6 @@ docs/
 SCHEMA_NOTES.md
 
 repomix-output.xml
+
+# Local auto-edit backups
+.backups/
