@@ -1,9 +1,11 @@
 import { defineConfig } from "tsup"
+import { solidTsxPlugin } from "./scripts/solid-tsx-plugin.mjs"
 
 export default defineConfig({
     entry: { index: "index.ts", tui: "tui-source.tsx" },
     format: ["esm"],
     splitting: false,
+    esbuildPlugins: [solidTsxPlugin],
     dts: false,
     clean: true,
     sourcemap: true,

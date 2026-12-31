@@ -511,9 +511,9 @@ export async function setup(ctx: Plugin.Context) {
     }, 2500)
     function SidebarStats(props: { sessionID: string }) {
         const [expanded, setExpanded] = createSignal(false)
+        const [width, setWidth] = createSignal(24)
         let downHandled = false
         const toggleExpanded = () => setExpanded(!expanded())
-        const [width, setWidth] = createSignal(24)
         let tracked: string | undefined
         const snap = () => sidebarSnapshots()[props.sessionID] ?? null
         const error = () => sidebarErrors()[props.sessionID]
@@ -607,7 +607,7 @@ export async function setup(ctx: Plugin.Context) {
                     flexDirection="row"
                     gap={1}
                     onMouseDown={(event: { button?: number }) => {
-                        if (event.button !== 0) return
+                        if (event.button !== undefined && event.button !== 0) return
                         downHandled = true
                         toggleExpanded()
                     }}
@@ -616,7 +616,7 @@ export async function setup(ctx: Plugin.Context) {
                             downHandled = false
                             return
                         }
-                        if (event.button === 0) toggleExpanded()
+                        if (event.button === undefined || event.button === 0) toggleExpanded()
                     }}
                 >
                     <text fg={theme().text} wrapMode="none">
