@@ -510,15 +510,9 @@ export async function setup(ctx: Plugin.Context) {
         for (const sessionID of [...sidebarSessionIds]) refreshSidebar(sessionID)
     }, 2500)
     function SidebarStats(props: { sessionID: string }) {
-        const [view, setView] = ctx.storage.store<{ open: boolean }>("sidebar", {
-            initial: { open: false },
-        })
-        const expanded = () => view.open
-        const toggleExpanded = () => {
-            void setView((draft) => {
-                draft.open = !draft.open
-            }).catch((error) => console.error("Failed to persist DCP sidebar state", error))
-        }
+        const [expanded, setExpanded] = createSignal(false)
+        let downHandled = false
+        const toggleExpanded = () => setExpanded(!expanded())
         const [width, setWidth] = createSignal(24)
         let tracked: string | undefined
         const snap = () => sidebarSnapshots()[props.sessionID] ?? null
@@ -609,7 +603,22 @@ export async function setup(ctx: Plugin.Context) {
                     setWidth(Math.max(1, this.width))
                 }}
             >
-                <box width="100%" flexDirection="row" gap={1} onMouseDown={toggleExpanded}>
+                <box
+                    flexDirection="row"
+                    gap={1}
+                    onMouseDown={(event: { button?: number }) => {
+                        if (event.button !== 0) return
+                        downHandled = true
+                        toggleExpanded()
+                    }}
+                    onMouseUp={(event: { button?: number }) => {
+                        if (downHandled) {
+                            downHandled = false
+                            return
+                        }
+                        if (event.button === 0) toggleExpanded()
+                    }}
+                >
                     <text fg={theme().text} wrapMode="none">
                         {expanded() ? "▼" : "▶"} <b>DCP</b>
                     </text>
