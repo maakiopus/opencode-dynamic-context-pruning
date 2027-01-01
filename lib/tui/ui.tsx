@@ -48,6 +48,10 @@ export function DcpFrame(props: {
                 scrollY
                 ref={(r: ScrollBoxRenderable) => {
                     body = r
+                    // Focus so wheel input routes to this scrollbox on hosts that
+                    // dispatch by focus instead of hit-testing.
+                    r.focusable = true
+                    r.focus()
                     // Use the host renderer rather than a separate OpenTUI/Solid context.
                     props.api.renderer.on("resize", resize)
                     r.once("destroyed", () => props.api.renderer.off("resize", resize))

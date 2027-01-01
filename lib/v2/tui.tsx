@@ -605,7 +605,7 @@ export async function setup(ctx: Plugin.Context) {
             >
                 <box
                     flexDirection="row"
-                    gap={1}
+                    gap={0}
                     onMouseDown={(event: { button?: number }) => {
                         if (event.button !== undefined && event.button !== 0) return
                         downHandled = true

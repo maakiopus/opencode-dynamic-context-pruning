@@ -1,8 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { createSignal, For, type JSX } from "solid-js"
-import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
-import { useKeyboard } from "@opentui/solid"
+import type { BoxRenderable, KeyEvent, ScrollBoxRenderable } from "@opentui/core"
 import type { analyzeContextTokens } from "../commands/context"
 import { formatTokenCount } from "../ui/utils"
 import { formatDuration, formatRatio, pct } from "./format"
@@ -39,7 +38,12 @@ function DetailFrame(props: {
     const [scrollHeight, setScrollHeight] = createSignal(available())
     const onResize = () => setScrollHeight(available())
     props.api.renderer.on("resize", onResize)
-    useKeyboard((evt) => {
+    // Keys are handled via the scrollbox's onKeyDown (focus-gated) rather than a
+    // global keypress subscription: on the 2.6.7 native host, raw keypress events
+    // are only delivered to the focused renderable, so a global handler never fires
+    // and arrows fall through to the host sidebar scrollbox. preventDefault stops
+    // the scrollbox's own handleKeyPress from scrolling a second time.
+    function handleKeyDown(evt: KeyEvent) {
         if (evt.name === "backspace" || evt.name === "left") {
             evt.preventDefault()
             props.onBack()
@@ -61,7 +65,7 @@ function DetailFrame(props: {
             evt.preventDefault()
             scroll?.scrollBy(10)
         }
-    })
+    }
     return (
         <box paddingLeft={3} paddingRight={3} paddingTop={1} paddingBottom={1} gap={1}>
             <box flexDirection="row" justifyContent="space-between">
@@ -78,8 +82,11 @@ function DetailFrame(props: {
                 height={scrollHeight()}
                 scrollY
                 scrollbarOptions={{ visible: false }}
+                onKeyDown={handleKeyDown}
                 ref={(r: ScrollBoxRenderable) => {
                     scroll = r
+                    r.focusable = true
+                    r.focus()
                     r.once("destroyed", () => props.api.renderer.off("resize", onResize))
                 }}
             >
@@ -545,7 +552,9 @@ export function DcpSettingsDialog(props: {
         if (row) applyRow(row, dir)
     }
 
-    useKeyboard((evt) => {
+    // See DetailFrame: focus-gated onKeyDown on the scrollbox, not a global
+    // keypress subscription, so arrows reach this dialog on the 2.6.7 host.
+    function handleKeyDown(evt: KeyEvent) {
         if (evt.name === "up" || (evt.ctrl && evt.name === "p")) {
             evt.preventDefault()
             move(-1)
@@ -574,7 +583,7 @@ export function DcpSettingsDialog(props: {
             evt.preventDefault()
             toggle()
         }
-    })
+    }
 
     const categories = () => {
         const out: Array<{ name: string; items: Array<{ row: DcpSetting; index: number }> }> = []
@@ -616,8 +625,11 @@ export function DcpSettingsDialog(props: {
                 minHeight={0}
                 scrollY
                 scrollbarOptions={{ visible: false }}
+                onKeyDown={handleKeyDown}
                 ref={(renderable: ScrollBoxRenderable) => {
                     list = renderable
+                    renderable.focusable = true
+                    renderable.focus()
                     renderable.once("destroyed", () => props.api.renderer.off("resize", resizeList))
                 }}
             >
